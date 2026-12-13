@@ -1,0 +1,110 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using static ZWallpaper.Desktop.Native.NativeMethods;
+
+namespace ZWallpaper.Desktop;
+
+/// <summary>A visible app window that covers a whole monitor (a game, fullscreen video, presentation…).</summary>
+public sealed record FullscreenWindow(IntPtr Handle, ScreenRect Bounds, uint ProcessId, string ClassName)
+{
+    public bool Covers(ScreenRect area) => FullscreenDetector.Covers(Bounds, area);
+
+    /// <summary>Friendly app name, e.g. "Google Chrome", falling back to the process name.</summary>
+    public string AppName => FullscreenDetector.AppNameOf(ProcessId);
+}
+
+/// <summary>
+/// Finds windows that cover entire monitors. A maximized window doesn't count while the taskbar
+/// is visible, because it only covers the work area.
+/// </summary>
+public static class FullscreenDetector
+{
+    private static readonly HashSet<string> IgnoredClasses = new(StringComparer.Ordinal)
+    {
+        "Progman", "WorkerW",                              // the desktop itself
+        "Shell_TrayWnd", "Shell_SecondaryTrayWnd",         // taskbars
+        "XamlExplorerHostIslandWindow",                    // Alt+Tab / Task View (brief, would cause flicker)
+        "Windows.UI.Core.CoreWindow",                      // Start, Search, notification center
+    };
+
+    private static readonly ConcurrentDictionary<uint, string> AppNames = new();
+
+    /// <summary>Visible app windows that fully cover at least one of <paramref name="areas"/>.</summary>
+    public static List<FullscreenWindow> Find(IReadOnlyCollection<ScreenRect> areas)
+    {
+        var result = new List<FullscreenWindow>();
+        if (areas.Count == 0)
+            return result;
+
+        uint ownPid = (uint)Environment.ProcessId;
+        EnumWindows((h, _) =>
+        {
+            if (!IsWindowVisible(h) || IsIconic(h))
+                return true;
+
+            // Overlays (NVIDIA, Discord, Steam…) are click-through, tool or no-activate windows. Real apps aren't.
+            uint ex = GetStyle(h, GWL_EXSTYLE);
+            if ((ex & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) != 0)
+                return true;
+
+            // Cloaked = not actually shown (other virtual desktop, suspended UWP app…).
+            if (DwmGetWindowAttribute(h, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
+                return true;
+
+            var bounds = BoundsOf(h);
+            if (!areas.Any(a => Covers(bounds, a)))
+                return true;
+
+            GetWindowThreadProcessId(h, out uint pid);
+            if (pid == ownPid)
+                return true;
+            var cls = ClassOf(h);
+            if (IgnoredClasses.Contains(cls))
+                return true;
+
+            result.Add(new FullscreenWindow(h, bounds, pid, cls));
+            return true;
+        }, IntPtr.Zero);
+
+        return result;
+    }
+
+    internal static bool Covers(ScreenRect window, ScreenRect area) =>
+        window.Left <= area.Left && window.Top <= area.Top && window.Right >= area.Right && window.Bottom >= area.Bottom;
+
+    /// <summary>The visible frame (without the invisible resize borders), in physical pixels.</summary>
+    private static ScreenRect BoundsOf(IntPtr h)
+    {
+        if (DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT r, Marshal.SizeOf<RECT>()) != 0)
+            GetWindowRect(h, out r);
+        return ScreenRect.From(r);
+    }
+
+    internal static string AppNameOf(uint pid)
+    {
+        if (AppNames.TryGetValue(pid, out var name))
+            return name;
+        try
+        {
+            using var p = Process.GetProcessById((int)pid);
+            try
+            {
+                var description = p.MainModule?.FileVersionInfo.FileDescription;
+                name = string.IsNullOrWhiteSpace(description) ? p.ProcessName : description.Trim();
+            }
+            catch
+            {
+                name = p.ProcessName; // elevated/protected processes don't expose their modules
+            }
+        }
+        catch
+        {
+            name = "An app";
+        }
+        if (AppNames.Count > 256)
+            AppNames.Clear();
+        AppNames[pid] = name;
+        return name;
+    }
+}

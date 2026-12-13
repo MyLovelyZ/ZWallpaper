@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Thin binding over libmpv's C client API (libmpv-2.dll). -->
+  <PropertyGroup>
+    <RootNamespace>ZWallpaper.Mpv</RootNamespace>
+  </PropertyGroup>
+</Project>

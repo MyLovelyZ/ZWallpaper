@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Phase 0: play a looping video behind the desktop icons from a console app. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>ZWallpaper.Poc</RootNamespace>
+    <!-- libmpv-2.dll is 64-bit. -->
+    <PlatformTarget>x64</PlatformTarget>
+    <!-- Per-Monitor DPI v2 + Windows 10 compatibility (needed for layered child windows). -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\ZWallpaper.Desktop\ZWallpaper.Desktop.csproj" />
+    <ProjectReference Include="..\..\src\ZWallpaper.Mpv\ZWallpaper.Mpv.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)..\..\lib\libmpv\libmpv-2.dll')">
+    <None Include="..\..\lib\libmpv\libmpv-2.dll" Link="libmpv-2.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,225 @@
+<Window x:Class="ZWallpaper.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:vm="clr-namespace:ZWallpaper.App.ViewModels"
+        xmlns:players="clr-namespace:ZWallpaper.Players;assembly=ZWallpaper.Players"
+        mc:Ignorable="d"
+        d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
+        Title="ZWallpaper"
+        Icon="/Assets/zwallpaper.ico"
+        Width="900" Height="830" MinWidth="780" MinHeight="560"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource ApplicationBackgroundBrush}"
+        AllowDrop="True" PreviewDragOver="OnPreviewDragOver" PreviewDrop="OnPreviewDrop">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <Grid Margin="28,20,28,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock Text="ZWallpaper" FontSize="28" FontWeight="SemiBold" />
+                <TextBlock Text="Live video wallpapers behind your desktop icons" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="{Binding PauseText}" Command="{Binding TogglePauseCommand}" MinWidth="110" />
+                <Button Content="Stop all" Command="{Binding StopAllCommand}" MinWidth="90" Margin="8,0,0,0" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Message banner -->
+        <Border Grid.Row="1" Margin="0,16,0,0" Padding="16,10" CornerRadius="6"
+                Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                Visibility="{Binding Message, Converter={StaticResource NullToCollapsed}}">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Dismiss" Command="{Binding DismissMessageCommand}" Margin="12,0,0,0" />
+                <TextBlock Text="{Binding Message}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            </DockPanel>
+        </Border>
+
+        <!-- Displays map -->
+        <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0,16,0,0">
+            <StackPanel>
+                <DockPanel>
+                    <TextBlock Text="Displays" Style="{StaticResource SectionTitle}" />
+                    <TextBlock Text="Click a display to set it up" Style="{StaticResource SecondaryText}"
+                               HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </DockPanel>
+
+                <ListBox ItemsSource="{Binding Monitors}" SelectedItem="{Binding SelectedMonitor}"
+                         Width="{Binding LayoutWidth}" Height="{Binding LayoutHeight}"
+                         HorizontalAlignment="Center" Margin="0,16,0,4"
+                         KeyboardNavigation.DirectionalNavigation="Cycle">
+                    <ListBox.Template>
+                        <ControlTemplate TargetType="ListBox">
+                            <ItemsPresenter />
+                        </ControlTemplate>
+                    </ListBox.Template>
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <Canvas />
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Canvas.Left" Value="{Binding X}" />
+                            <Setter Property="Canvas.Top" Value="{Binding Y}" />
+                            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <Border x:Name="Tile" Width="{Binding W}" Height="{Binding H}"
+                                                CornerRadius="6" BorderThickness="2" Cursor="Hand"
+                                                Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                                            <StackPanel VerticalAlignment="Center" Margin="8">
+                                                <TextBlock Text="{Binding Number}" FontSize="30" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                                <TextBlock Text="{Binding Resolution}" FontSize="12" HorizontalAlignment="Center"
+                                                           Style="{StaticResource SecondaryText}" />
+                                                <TextBlock Text="{Binding TileStatus}" FontSize="12" HorizontalAlignment="Center"
+                                                           Margin="0,8,0,0" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Tile" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
+                                            </Trigger>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                </ListBox>
+            </StackPanel>
+        </Border>
+
+        <!-- Settings for the selected display -->
+        <Border Grid.Row="3" Style="{StaticResource Card}" Margin="0,16,0,0" VerticalAlignment="Top"
+                DataContext="{Binding SelectedMonitor}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="80" />
+                    <ColumnDefinition />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.ColumnSpan="2">
+                    <TextBlock Text="{Binding Title}" Style="{StaticResource SectionTitle}" />
+                    <TextBlock Text="{Binding Details}" Style="{StaticResource SecondaryText}" Margin="0,2,0,6" />
+                </StackPanel>
+
+                <!-- Video -->
+                <TextBlock Grid.Row="1" Text="Video" Style="{StaticResource FieldLabel}" />
+                <Grid Grid.Row="1" Grid.Column="1" Margin="0,14,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox Text="{Binding VideoPath, UpdateSourceTrigger=PropertyChanged}" VerticalContentAlignment="Center"
+                             ToolTip="Path to a video file. You can also drop a file anywhere on this window." />
+                    <Button Grid.Column="1" Content="Browse…" Margin="8,0,0,0" MinWidth="90"
+                            Command="{Binding DataContext.BrowseCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
+                </Grid>
+
+                <!-- Fit -->
+                <TextBlock Grid.Row="2" Text="Fit" Style="{StaticResource FieldLabel}" />
+                <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Margin="0,14,0,0">
+                    <ComboBox Width="150" SelectedItem="{Binding Fit}"
+                              ItemsSource="{Binding DataContext.FitModes, RelativeSource={RelativeSource AncestorType=Window}}" />
+                    <TextBlock Text="{Binding FitHint}" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" Margin="14,0,0,0" />
+                </StackPanel>
+
+                <!-- Sound -->
+                <TextBlock Grid.Row="3" Text="Sound" Style="{StaticResource FieldLabel}" />
+                <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Margin="0,14,0,0">
+                    <CheckBox Content="Play sound" IsChecked="{Binding Audio}" VerticalAlignment="Center" MinWidth="130" />
+                    <Slider Width="220" Minimum="0" Maximum="100" IsSnapToTickEnabled="True" TickFrequency="1"
+                            Value="{Binding Volume}" IsEnabled="{Binding Audio}" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding Volume, StringFormat={}{0} %}" Width="50" Margin="12,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <!-- Actions -->
+                <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Margin="0,22,0,0">
+                    <Button Content="Apply" Style="{DynamicResource AccentButtonStyle}" MinWidth="110"
+                            Command="{Binding DataContext.ApplyCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
+                    <Button Content="Stop" MinWidth="90" Margin="8,0,0,0"
+                            Command="{Binding DataContext.StopCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
+                    <Button Content="Use on all displays" Margin="8,0,0,0"
+                            Command="{Binding DataContext.ApplyToAllCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
+                </StackPanel>
+
+                <!-- Status -->
+                <Border Grid.Row="5" Grid.ColumnSpan="2" Margin="0,20,0,0" Padding="14,10" CornerRadius="6"
+                        Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                    <DockPanel>
+                        <Ellipse Width="10" Height="10" VerticalAlignment="Center" Margin="0,0,12,0">
+                            <Ellipse.Style>
+                                <Style TargetType="Ellipse">
+                                    <Setter Property="Fill" Value="{DynamicResource ControlStrongStrokeColorDefaultBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Status}" Value="{x:Static players:WallpaperStatus.Playing}">
+                                            <Setter Property="Fill" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Status}" Value="{x:Static players:WallpaperStatus.Paused}">
+                                            <Setter Property="Fill" Value="{DynamicResource SystemFillColorCautionBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Status}" Value="{x:Static players:WallpaperStatus.Starting}">
+                                            <Setter Property="Fill" Value="{DynamicResource SystemFillColorCautionBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Status}" Value="{x:Static players:WallpaperStatus.Error}">
+                                            <Setter Property="Fill" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Ellipse.Style>
+                        </Ellipse>
+                        <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </DockPanel>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- Footer -->
+        <Grid Grid.Row="4" Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal">
+                <CheckBox Content="Start with Windows" IsChecked="{Binding StartWithWindows}" VerticalAlignment="Center" />
+                <CheckBox Content="Pause when an app is fullscreen" IsChecked="{Binding PauseWhenFullscreen}"
+                          VerticalAlignment="Center" Margin="24,0,0,0"
+                          ToolTip="While a game, fullscreen video or presentation covers a display, that display's wallpaper pauses. Saves GPU, CPU and battery." />
+            </StackPanel>
+            <TextBlock Grid.Column="1" Text="Closing this window keeps wallpapers running in the tray."
+                       Style="{StaticResource SecondaryText}" TextWrapping="Wrap" TextAlignment="Right"
+                       VerticalAlignment="Center" Margin="16,0,0,0" />
+        </Grid>
+    </Grid>
+    </ScrollViewer>
+</Window>

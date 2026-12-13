@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Wallpaper players (video for now) and the engine that runs them per monitor. -->
+  <PropertyGroup>
+    <RootNamespace>ZWallpaper.Players</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ZWallpaper.Core\ZWallpaper.Core.csproj" />
+    <ProjectReference Include="..\ZWallpaper.Desktop\ZWallpaper.Desktop.csproj" />
+    <ProjectReference Include="..\ZWallpaper.Mpv\ZWallpaper.Mpv.csproj" />
+  </ItemGroup>
+</Project>

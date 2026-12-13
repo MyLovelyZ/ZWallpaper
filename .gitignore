@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+.vscode/
+*.user
+*.suo
+
+# libmpv is ~100 MB; download it instead of committing it (see lib/libmpv/README.md)
+lib/libmpv/*.dll
+lib/libmpv/*.7z

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Models, settings and logging. No Win32 or UI code in here. -->
+  <PropertyGroup>
+    <RootNamespace>ZWallpaper.Core</RootNamespace>
+  </PropertyGroup>
+</Project>

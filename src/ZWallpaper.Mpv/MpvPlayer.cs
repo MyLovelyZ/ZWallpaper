@@ -1,0 +1,271 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+
+namespace ZWallpaper.Mpv;
+
+/// <summary>
+/// One libmpv instance rendering into a host window (mpv's <c>--wid</c> embedding).
+/// libmpv is thread-safe, so the methods here can be called from any thread.
+/// <para>
+/// Dispose it while the host window's thread is still pumping messages: mpv's own video
+/// window is a child of the host, and tearing it down sends messages to the host's thread.
+/// </para>
+/// </summary>
+public sealed class MpvPlayer : IDisposable
+{
+    /// <summary>Defaults suited to a desktop wallpaper. Callers can override any of them.</summary>
+    public static readonly IReadOnlyDictionary<string, string> WallpaperDefaults = new Dictionary<string, string>
+    {
+        ["vo"] = "gpu-next,gpu",          // modern renderer, fall back to the classic one
+        ["gpu-api"] = "d3d11",
+        ["hwdec"] = "auto-safe",          // DXVA2/D3D11VA hardware decoding when available
+        ["loop-file"] = "inf",            // seamless loop
+        ["idle"] = "yes",                 // keep the instance alive if a file fails to load
+        ["stop-screensaver"] = "no",      // a wallpaper must not keep the PC awake
+        ["osc"] = "no",
+        ["osd-level"] = "0",
+        ["input-default-bindings"] = "no",
+        ["input-vo-keyboard"] = "no",
+        ["input-cursor"] = "no",
+        ["cursor-autohide"] = "no",
+        ["ytdl"] = "no",
+        ["load-scripts"] = "no",
+    };
+
+    private readonly object _gate = new();
+    private readonly Action<string>? _log;
+    private readonly Thread _eventThread;
+    private IntPtr _ctx;
+    private volatile bool _disposing;
+    private bool _reportedVideoInfo;
+
+    /// <summary>First frame of a file is on screen. Raised on mpv's event thread.</summary>
+    public event Action<MpvVideoInfo>? PlaybackStarted;
+
+    /// <summary>A file could not be played. Raised on mpv's event thread.</summary>
+    public event Action<string>? PlaybackFailed;
+
+    /// <summary>libmpv client API version as "major.minor".</summary>
+    public static string ClientApiVersion
+    {
+        get
+        {
+            uint v = LibMpv.mpv_client_api_version();
+            return $"{v >> 16}.{v & 0xFFFF}";
+        }
+    }
+
+    /// <param name="hostWindow">Window mpv draws into. Must exist for the player's whole lifetime.</param>
+    /// <param name="options">Options applied on top of <see cref="WallpaperDefaults"/>.</param>
+    /// <param name="log">Receives mpv log lines and playback events (called on a background thread).</param>
+    /// <param name="logLevel">mpv log level: fatal, error, warn, info, v, debug.</param>
+    public MpvPlayer(IntPtr hostWindow, IReadOnlyDictionary<string, string>? options = null,
+        Action<string>? log = null, string logLevel = "warn")
+    {
+        _log = log;
+        _ctx = LibMpv.mpv_create();
+        if (_ctx == IntPtr.Zero)
+            throw new InvalidOperationException("mpv_create failed.");
+
+        try
+        {
+            Check(LibMpv.mpv_set_option_string(_ctx, "wid", hostWindow.ToInt64().ToString(CultureInfo.InvariantCulture)), "set wid");
+
+            var merged = new Dictionary<string, string>(WallpaperDefaults, StringComparer.OrdinalIgnoreCase);
+            if (options is not null)
+                foreach (var (k, v) in options)
+                    merged[k] = v;
+
+            foreach (var (name, value) in merged)
+            {
+                int rc = LibMpv.mpv_set_option_string(_ctx, name, value);
+                if (rc < 0)
+                    _log?.Invoke($"[mpv] option {name}={value} rejected: {LibMpv.ErrorString(rc)}");
+            }
+
+            Check(LibMpv.mpv_initialize(_ctx), "mpv_initialize");
+            LibMpv.mpv_request_log_messages(_ctx, logLevel);
+        }
+        catch
+        {
+            LibMpv.mpv_terminate_destroy(_ctx);
+            _ctx = IntPtr.Zero;
+            throw;
+        }
+
+        _eventThread = new Thread(EventLoop) { IsBackground = true, Name = "mpv-events" };
+        _eventThread.Start();
+    }
+
+    public void Load(string path) => Command("loadfile", path);
+
+    public void Command(params string[] args)
+    {
+        var ptrs = new IntPtr[args.Length + 1]; // last entry stays NULL
+        try
+        {
+            for (int i = 0; i < args.Length; i++)
+                ptrs[i] = Marshal.StringToCoTaskMemUTF8(args[i]);
+
+            lock (_gate)
+                Check(LibMpv.mpv_command(Ctx, ptrs), args.Length > 0 ? args[0] : "command");
+        }
+        finally
+        {
+            foreach (var p in ptrs)
+                if (p != IntPtr.Zero)
+                    Marshal.FreeCoTaskMem(p);
+        }
+    }
+
+    public void SetProperty(string name, string value)
+    {
+        lock (_gate)
+            Check(LibMpv.mpv_set_property_string(Ctx, name, value), $"set {name}");
+    }
+
+    /// <summary>Returns the property as a string, or null if it is unavailable right now.</summary>
+    public string? GetProperty(string name)
+    {
+        lock (_gate)
+            return GetPropertyUnlocked(name);
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_ctx == IntPtr.Zero)
+                return;
+
+            // Stop the event thread first: no other thread may touch the handle during destroy.
+            _disposing = true;
+            LibMpv.mpv_wakeup(_ctx);
+            _eventThread.Join();
+
+            LibMpv.mpv_terminate_destroy(_ctx);
+            _ctx = IntPtr.Zero;
+        }
+    }
+
+    private IntPtr Ctx => _ctx != IntPtr.Zero ? _ctx : throw new ObjectDisposedException(nameof(MpvPlayer));
+
+    private string? GetPropertyUnlocked(string name)
+    {
+        var p = LibMpv.mpv_get_property_string(Ctx, name);
+        if (p == IntPtr.Zero)
+            return null;
+        try { return Marshal.PtrToStringUTF8(p); }
+        finally { LibMpv.mpv_free(p); }
+    }
+
+    private void EventLoop()
+    {
+        while (!_disposing)
+        {
+            var ev = LibMpv.mpv_wait_event(_ctx, -1);
+            if (ev == IntPtr.Zero)
+                continue;
+
+            var id = (MpvEventId)Marshal.ReadInt32(ev);
+            var data = Marshal.ReadIntPtr(ev, MpvEventLayout.Data);
+
+            switch (id)
+            {
+                case MpvEventId.Shutdown:
+                    return;
+
+                case MpvEventId.LogMessage:
+                {
+                    // struct mpv_event_log_message { const char* prefix; const char* level; const char* text; int log_level; }
+                    var prefix = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(data, 0));
+                    var level = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(data, IntPtr.Size));
+                    var text = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(data, 2 * IntPtr.Size));
+                    _log?.Invoke($"[mpv/{prefix}] {level}: {text?.TrimEnd()}");
+                    break;
+                }
+
+                case MpvEventId.FileLoaded:
+                    _reportedVideoInfo = false;
+                    _log?.Invoke("[mpv] file loaded");
+                    break;
+
+                case MpvEventId.PlaybackRestart:
+                    // Fires on every loop iteration too, so only report once per file.
+                    if (!_reportedVideoInfo)
+                    {
+                        _reportedVideoInfo = true;
+                        // Unlocked on purpose: Dispose() holds the lock while joining this thread.
+                        var info = ReadVideoInfoUnlocked();
+                        _log?.Invoke($"[mpv] playing {info}");
+                        PlaybackStarted?.Invoke(info);
+                    }
+                    break;
+
+                case MpvEventId.EndFile:
+                {
+                    int reason = Marshal.ReadInt32(data, 0);
+                    int error = Marshal.ReadInt32(data, 4);
+                    if (reason == MpvEventLayout.EndFileReasonError)
+                    {
+                        var message = LibMpv.ErrorString(error);
+                        _log?.Invoke($"[mpv] playback failed: {message}");
+                        PlaybackFailed?.Invoke(message);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    /// <summary>One-line summary: resolution, codec, decoder and renderer in use.</summary>
+    public string Describe() => ReadVideoInfo().ToString();
+
+    public MpvVideoInfo ReadVideoInfo()
+    {
+        lock (_gate)
+            return ReadVideoInfoUnlocked();
+    }
+
+    private MpvVideoInfo ReadVideoInfoUnlocked()
+    {
+        int.TryParse(GetPropertyUnlocked("video-params/w"), CultureInfo.InvariantCulture, out var w);
+        int.TryParse(GetPropertyUnlocked("video-params/h"), CultureInfo.InvariantCulture, out var h);
+        double.TryParse(GetPropertyUnlocked("container-fps"), CultureInfo.InvariantCulture, out var fps);
+        return new MpvVideoInfo(w, h, GetPropertyUnlocked("current-tracks/video/codec"), fps,
+            GetPropertyUnlocked("hwdec-current"), GetPropertyUnlocked("current-vo"));
+    }
+
+    private static void Check(int rc, string what)
+    {
+        if (rc < 0)
+            throw new MpvException(rc, $"{what} failed: {LibMpv.ErrorString(rc)}");
+    }
+}
+
+/// <summary>What mpv is actually doing with the current file.</summary>
+public sealed record MpvVideoInfo(int Width, int Height, string? Codec, double Fps, string? HwDec, string? VideoOutput)
+{
+    /// <summary>True when a hardware decoder (d3d11va, dxva2, nvdec…) is in use.</summary>
+    public bool IsHardwareDecoded => !string.IsNullOrEmpty(HwDec) && HwDec != "no";
+
+    /// <summary>Human-friendly, e.g. "2560×1440 · H264 · 30 fps · GPU decoding (d3d11va)".</summary>
+    public string Summary
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (Width > 0 && Height > 0)
+                parts.Add($"{Width}×{Height}");
+            if (!string.IsNullOrEmpty(Codec))
+                parts.Add(Codec.ToUpperInvariant());
+            if (Fps > 0)
+                parts.Add($"{Fps:0.##} fps");
+            parts.Add(IsHardwareDecoded ? $"GPU decoding ({HwDec})" : "CPU decoding");
+            return string.Join(" · ", parts);
+        }
+    }
+
+    public override string ToString() =>
+        $"{Width}x{Height} {Codec} @ {Fps:0.##} fps, hwdec={HwDec ?? "?"}, vo={VideoOutput ?? "?"}";
+}

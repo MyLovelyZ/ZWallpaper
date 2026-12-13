@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The desktop app: WPF window + tray icon. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <!-- Only for the tray icon (NotifyIcon). -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>ZWallpaper.App</RootNamespace>
+    <AssemblyName>ZWallpaper</AssemblyName>
+    <Version>0.1.0</Version>
+    <!-- libmpv-2.dll is 64-bit. -->
+    <PlatformTarget>x64</PlatformTarget>
+    <!-- Per-Monitor DPI v2 + Windows 10 compatibility (needed for layered child windows). -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\zwallpaper.ico</ApplicationIcon>
+    <!-- WPF0001: Application.ThemeMode (the built-in Windows 11 Fluent theme) is marked experimental.
+         WFO0003: WinForms analyzer wants DPI set via its own API; this is a WPF app, which reads the manifest. -->
+    <NoWarn>$(NoWarn);WPF0001;WFO0003</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- WinForms is only here for NotifyIcon; keep its types out of the global namespace. -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\zwallpaper.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ZWallpaper.Core\ZWallpaper.Core.csproj" />
+    <ProjectReference Include="..\ZWallpaper.Desktop\ZWallpaper.Desktop.csproj" />
+    <ProjectReference Include="..\ZWallpaper.Players\ZWallpaper.Players.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)..\..\lib\libmpv\libmpv-2.dll')">
+    <None Include="..\..\lib\libmpv\libmpv-2.dll" Link="libmpv-2.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+</Project>

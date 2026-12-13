@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- All Windows desktop plumbing: Progman/WorkerW, monitors, the wallpaper surface window. -->
+  <PropertyGroup>
+    <RootNamespace>ZWallpaper.Desktop</RootNamespace>
+  </PropertyGroup>
+</Project>
