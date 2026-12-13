@@ -21,6 +21,9 @@ public sealed class WallpaperWindow : IDisposable
 
     public IntPtr Handle { get; private set; }
 
+    /// <summary>The window still exists. Safe to call from any thread.</summary>
+    public bool IsAlive => Handle is var h && h != IntPtr.Zero && IsWindow(h);
+
     /// <summary>Raised when the window is destroyed — by us, or because its parent (explorer) went away.</summary>
     public event EventHandler? Destroyed;
 

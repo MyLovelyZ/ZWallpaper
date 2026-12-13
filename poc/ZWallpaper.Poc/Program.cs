@@ -32,13 +32,13 @@ internal static class Program
 
         if (opt.FullscreenCheck)
         {
-            var found = FullscreenDetector.Find(monitors.Select(m => m.Bounds).ToArray());
+            var found = FullscreenDetector.Find(monitors.Select(m => m.Bounds).ToArray(), includeMaximized: true);
             foreach (var m in monitors)
             {
                 var cover = found.FirstOrDefault(w => w.Covers(m.Bounds));
                 Console.WriteLine(cover is null
                     ? $"  #{m.Index}: nothing fullscreen"
-                    : $"  #{m.Index}: covered by {cover.AppName} ({cover.ClassName}, {DesktopDiagnostics.Hex(cover.Handle)}, {cover.Bounds})");
+                    : $"  #{m.Index}: {cover.Describe()} ({cover.ClassName}, {DesktopDiagnostics.Hex(cover.Handle)}, {cover.Bounds})");
             }
             return 0;
         }

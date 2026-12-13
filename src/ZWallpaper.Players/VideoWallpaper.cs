@@ -12,6 +12,7 @@ public sealed class VideoWallpaper : IAsyncDisposable
     private readonly WallpaperWindow _window;
     private readonly MpvPlayer _player;
     private int _disposed;
+    private int _lost;
 
     public string MonitorId { get; }
     public ScreenRect Bounds { get; private set; }
@@ -42,9 +43,13 @@ public sealed class VideoWallpaper : IAsyncDisposable
     }
 
     /// <param name="beforeLoad">Called before the file starts loading: subscribe to events here so none are missed.</param>
+    /// <param name="gpu">GPU to decode and render on (DXGI adapter description), or null for the system default.
+    /// Use the one driving the monitor: see <see cref="GpuAdapters.AdapterFor"/>.</param>
     public static async Task<VideoWallpaper> StartAsync(DesktopThread thread, DesktopHost host, string monitorId,
-        ScreenRect bounds, VideoSettings settings, Action<string>? log = null, Action<VideoWallpaper>? beforeLoad = null)
+        ScreenRect bounds, VideoSettings settings, Action<string>? log = null, Action<VideoWallpaper>? beforeLoad = null,
+        string? gpu = null)
     {
+        EnsureLocalFile(settings.Path);
         var window = await thread.InvokeAsync(() =>
         {
             var w = WallpaperWindow.Create(bounds);
@@ -55,7 +60,10 @@ public sealed class VideoWallpaper : IAsyncDisposable
         MpvPlayer player;
         try
         {
-            player = new MpvPlayer(window.Handle, PropertiesFor(settings), log);
+            var options = PropertiesFor(settings);
+            if (!string.IsNullOrEmpty(gpu))
+                options["d3d11-adapter"] = gpu;
+            player = new MpvPlayer(window.Handle, options, log);
         }
         catch
         {
@@ -81,16 +89,43 @@ public sealed class VideoWallpaper : IAsyncDisposable
         return wallpaper;
     }
 
-    /// <summary>Applies new settings in place: no flicker, no new window.</summary>
+    /// <summary>Applies new settings in place: no flicker, no new window. Only changed values are sent to mpv.</summary>
     public void Apply(VideoSettings settings)
     {
+        EnsureLocalFile(settings.Path);
         var old = Settings;
         Settings = settings;
+        var before = PropertiesFor(old);
         foreach (var (name, value) in PropertiesFor(settings))
-            _player.SetProperty(name, value);
+            if (!before.TryGetValue(name, out var was) || was != value)
+                _player.SetProperty(name, value);
         if (!string.Equals(old.Path, settings.Path, StringComparison.OrdinalIgnoreCase))
             _player.Load(settings.Path);
     }
+
+    /// <summary>
+    /// mpv treats anything with "://" (or a playlist) as something to open, including network URLs.
+    /// Wallpapers are local files only.
+    /// </summary>
+    private static void EnsureLocalFile(string path)
+    {
+        if (!Path.IsPathFullyQualified(path) || path.Contains("://", StringComparison.Ordinal))
+            throw new ArgumentException($"Not a local file path: {path}", nameof(path));
+    }
+
+    /// <summary>
+    /// Raises <see cref="Lost"/> if our window is gone without us closing it. Backstop for the
+    /// WM_DESTROY notification, called periodically by the engine.
+    /// </summary>
+    public void CheckAlive()
+    {
+        if (Volatile.Read(ref _disposed) == 0 && !_window.IsAlive)
+            OnWindowDestroyed();
+    }
+
+    /// <summary>The speed mpv is actually playing at (read back from mpv).</summary>
+    public double? ReadSpeed() =>
+        double.TryParse(_player.GetProperty("speed"), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;
 
     public void SetPaused(bool paused)
     {
@@ -120,7 +155,7 @@ public sealed class VideoWallpaper : IAsyncDisposable
 
     private void OnWindowDestroyed()
     {
-        if (Volatile.Read(ref _disposed) == 0)
+        if (Volatile.Read(ref _disposed) == 0 && Interlocked.Exchange(ref _lost, 1) == 0)
             Lost?.Invoke(this);
     }
 
@@ -132,6 +167,8 @@ public sealed class VideoWallpaper : IAsyncDisposable
             // Fill = crop to cover, Fit = letterbox, Stretch = ignore aspect ratio.
             ["panscan"] = s.Fit == FitMode.Fill ? "1.0" : "0.0",
             ["keepaspect"] = s.Fit == FitMode.Stretch ? "no" : "yes",
+            // Audio keeps its natural pitch at other speeds (mpv's audio-pitch-correction is on by default).
+            ["speed"] = Math.Clamp(s.Speed, 0.1, 10.0).ToString("0.###", CultureInfo.InvariantCulture),
         };
 
         if (s.Audio)

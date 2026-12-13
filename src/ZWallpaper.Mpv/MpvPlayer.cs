@@ -16,6 +16,11 @@ public sealed class MpvPlayer : IDisposable
     /// <summary>Defaults suited to a desktop wallpaper. Callers can override any of them.</summary>
     public static readonly IReadOnlyDictionary<string, string> WallpaperDefaults = new Dictionary<string, string>
     {
+        // First, so nothing below is overridden by it. Cheap scaling instead of mpv's movie-grade
+        // filters: hard to tell apart on a moving background, and about half the GPU work. Measured
+        // on Intel UHD with a 4K60 video on a 2560x1600 screen: 84% GPU + 8 dropped frames/s by
+        // default, 43% GPU and no drops with this profile.
+        ["profile"] = "fast",
         ["vo"] = "gpu-next,gpu",          // modern renderer, fall back to the classic one
         ["gpu-api"] = "d3d11",
         ["hwdec"] = "auto-safe",          // DXVA2/D3D11VA hardware decoding when available
@@ -29,7 +34,21 @@ public sealed class MpvPlayer : IDisposable
         ["input-cursor"] = "no",
         ["cursor-autohide"] = "no",
         ["ytdl"] = "no",
+        // Nothing from outside the app: no mpv.conf, no user scripts, none of the built-in Lua
+        // scripts (each is a thread + Lua VM per wallpaper), and no scanning of the video's folder
+        // for subtitle/audio/cover files.
+        ["config"] = "no",
         ["load-scripts"] = "no",
+        ["load-stats-overlay"] = "no",
+        ["load-console"] = "no",
+        ["load-auto-profiles"] = "no",
+        ["load-select"] = "no",
+        ["load-positioning"] = "no",
+        ["load-commands"] = "no",
+        ["sub-auto"] = "no",
+        ["audio-file-auto"] = "no",
+        ["cover-art-auto"] = "no",
+        ["load-unsafe-playlists"] = "no",
     };
 
     private readonly object _gate = new();
@@ -80,11 +99,12 @@ public sealed class MpvPlayer : IDisposable
             {
                 int rc = LibMpv.mpv_set_option_string(_ctx, name, value);
                 if (rc < 0)
-                    _log?.Invoke($"[mpv] option {name}={value} rejected: {LibMpv.ErrorString(rc)}");
+                    Report($"[mpv] option {name}={value} rejected: {LibMpv.ErrorString(rc)}");
             }
 
-            Check(LibMpv.mpv_initialize(_ctx), "mpv_initialize");
+            // Before initialize, so problems during startup (GPU, decoder setup) are logged too.
             LibMpv.mpv_request_log_messages(_ctx, logLevel);
+            Check(LibMpv.mpv_initialize(_ctx), "mpv_initialize");
         }
         catch
         {
@@ -181,13 +201,13 @@ public sealed class MpvPlayer : IDisposable
                     var prefix = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(data, 0));
                     var level = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(data, IntPtr.Size));
                     var text = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(data, 2 * IntPtr.Size));
-                    _log?.Invoke($"[mpv/{prefix}] {level}: {text?.TrimEnd()}");
+                    Report($"[mpv/{prefix}] {level}: {text?.TrimEnd()}");
                     break;
                 }
 
                 case MpvEventId.FileLoaded:
                     _reportedVideoInfo = false;
-                    _log?.Invoke("[mpv] file loaded");
+                    Report("[mpv] file loaded");
                     break;
 
                 case MpvEventId.PlaybackRestart:
@@ -197,8 +217,8 @@ public sealed class MpvPlayer : IDisposable
                         _reportedVideoInfo = true;
                         // Unlocked on purpose: Dispose() holds the lock while joining this thread.
                         var info = ReadVideoInfoUnlocked();
-                        _log?.Invoke($"[mpv] playing {info}");
-                        PlaybackStarted?.Invoke(info);
+                        Report($"[mpv] playing {info}");
+                        Raise(PlaybackStarted, info);
                     }
                     break;
 
@@ -209,13 +229,26 @@ public sealed class MpvPlayer : IDisposable
                     if (reason == MpvEventLayout.EndFileReasonError)
                     {
                         var message = LibMpv.ErrorString(error);
-                        _log?.Invoke($"[mpv] playback failed: {message}");
-                        PlaybackFailed?.Invoke(message);
+                        Report($"[mpv] playback failed: {message}");
+                        Raise(PlaybackFailed, message);
                     }
                     break;
                 }
             }
         }
+    }
+
+    // This runs on a raw thread: an exception escaping a handler would end the whole process.
+    private void Raise<T>(Action<T>? handler, T arg)
+    {
+        try { handler?.Invoke(arg); }
+        catch (Exception ex) { Report($"[mpv] event handler failed: {ex}"); }
+    }
+
+    private void Report(string line)
+    {
+        try { _log?.Invoke(line); }
+        catch { /* logging must never kill the event thread */ }
     }
 
     /// <summary>One-line summary: resolution, codec, decoder and renderer in use.</summary>

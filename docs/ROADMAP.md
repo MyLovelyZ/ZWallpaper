@@ -70,10 +70,14 @@ Recommended order: 0 → 1 → 3 → 4 → 2 → 5 → 6 → 7.
 - Per-monitor wallpaper assignment
 
 ### Phase 4: Performance and power
-- Pause when a fullscreen or maximized window covers that monitor (`SHQueryUserNotificationState` + foreground window bounds)
-- Pause on battery / power saver (`RegisterPowerSettingNotification`), lock screen, sleep
-- Choose the GPU on hybrid laptops (iGPU for battery, dGPU for heavy 4K content)
-- Target: < 2 % CPU, < 150 MB RAM for 1080p H.264/HEVC with hwdec
+- [x] Pause when a fullscreen or maximized app covers that monitor (each can be switched off)
+- [x] Pause while the PC is locked
+- [x] Render each wallpaper on the GPU that drives its monitor (no cross-GPU copies, the other GPU can sleep)
+- [x] mpv `profile=fast`: on Intel UHD, a 4K60 video went from 84 % GPU + dropped frames to 43 % and none
+- [ ] Pause on battery / power saver and while the display is off (`RegisterPowerSettingNotification`)
+- [ ] Optional "High quality" toggle (mpv's default scalers) for strong GPUs
+- Measured (1080p60 H.264 on the 2560×1600 screen, Intel UHD): 0.6 % CPU, 25 % GPU 3D, ~280 MB, flat
+  over 3 minutes, 0 dropped frames
 
 ### Phase 5: Library and UI
 - Library grid with thumbnails (mpv `screenshot-to-file`)
@@ -85,8 +89,18 @@ Recommended order: 0 → 1 → 3 → 4 → 2 → 5 → 6 → 7.
 - Log every handle `DesktopHost` finds
 - Optional: player in a separate process for crash isolation
 
-### Phase 7: Packaging
-- Velopack installer + auto-update, ship `libmpv-2.dll`, optional code signing
+### Phase 7: Packaging and release (blockers for a public release)
+- [x] `tools/publish.ps1`: Release build with the .NET runtime included, ReadyToRun, Velopack
+  installer (`Setup.exe`, per-user, no admin) + portable zip; uninstall removes Start with Windows
+- [x] Version shown in the window and written to the log
+- Remaining release work is tracked in [todo.md](../todo.md).
+- [x] Licence: GPL-3.0-or-later for ZWallpaper, which also covers the bundled GPL libmpv
+- Auto-update (Velopack `UpdateManager`); trim the 123 MB libmpv if possible
+- Code signing (SmartScreen warns on unsigned downloads)
+- Crash reporting or "send log" in the UI; automated tests for the engine's state handling
+- Keep libmpv/FFmpeg updated: video decoders are the main attack surface for malicious files
+- Known, harmless: each wallpaper start/stop leaves 2 handles behind inside the GPU driver
+  (measured: 0 with mpv's GPU output off); playing and switching videos doesn't
 
 ### Phase 8: Extras
 - WebView2 web/shader wallpapers, mouse-interactive wallpapers (low-level mouse hook forwarding)

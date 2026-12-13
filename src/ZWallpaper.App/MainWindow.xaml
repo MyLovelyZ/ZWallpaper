@@ -9,7 +9,7 @@
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
         Title="ZWallpaper"
         Icon="/Assets/zwallpaper.ico"
-        Width="900" Height="830" MinWidth="780" MinHeight="560"
+        Width="900" Height="870" MinWidth="780" MinHeight="560"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource ApplicationBackgroundBrush}"
         AllowDrop="True" PreviewDragOver="OnPreviewDragOver" PreviewDrop="OnPreviewDrop">
@@ -126,6 +126,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <StackPanel Grid.ColumnSpan="2">
@@ -163,8 +164,20 @@
                     <TextBlock Text="{Binding Volume, StringFormat={}{0} %}" Width="50" Margin="12,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
 
+                <!-- Speed -->
+                <TextBlock Grid.Row="4" Text="Speed" Style="{StaticResource FieldLabel}" />
+                <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Margin="0,14,0,0">
+                    <TextBlock Text="0.25×" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <Slider Width="300" Minimum="0.25" Maximum="2" IsSnapToTickEnabled="True" TickFrequency="0.05"
+                            SmallChange="0.05" LargeChange="0.25" Value="{Binding Speed}" VerticalAlignment="Center"
+                            ToolTip="Slower or faster playback. Applies immediately." />
+                    <TextBlock Text="2×" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                    <TextBlock Text="{Binding SpeedText}" Width="90" Margin="16,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" />
+                    <Button Content="Reset" Command="{Binding ResetSpeedCommand}" MinWidth="70" />
+                </StackPanel>
+
                 <!-- Actions -->
-                <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Margin="0,22,0,0">
+                <StackPanel Grid.Row="5" Grid.Column="1" Orientation="Horizontal" Margin="0,22,0,0">
                     <Button Content="Apply" Style="{DynamicResource AccentButtonStyle}" MinWidth="110"
                             Command="{Binding DataContext.ApplyCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
                     <Button Content="Stop" MinWidth="90" Margin="8,0,0,0"
@@ -174,7 +187,7 @@
                 </StackPanel>
 
                 <!-- Status -->
-                <Border Grid.Row="5" Grid.ColumnSpan="2" Margin="0,20,0,0" Padding="14,10" CornerRadius="6"
+                <Border Grid.Row="6" Grid.ColumnSpan="2" Margin="0,20,0,0" Padding="14,10" CornerRadius="6"
                         Background="{DynamicResource SubtleFillColorSecondaryBrush}">
                     <DockPanel>
                         <Ellipse Width="10" Height="10" VerticalAlignment="Center" Margin="0,0,12,0">
@@ -205,21 +218,20 @@
         </Border>
 
         <!-- Footer -->
-        <Grid Grid.Row="4" Margin="0,14,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition />
-            </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal">
-                <CheckBox Content="Start with Windows" IsChecked="{Binding StartWithWindows}" VerticalAlignment="Center" />
-                <CheckBox Content="Pause when an app is fullscreen" IsChecked="{Binding PauseWhenFullscreen}"
-                          VerticalAlignment="Center" Margin="24,0,0,0"
+        <StackPanel Grid.Row="4" Margin="0,14,0,0">
+            <WrapPanel>
+                <CheckBox Content="Start with Windows" IsChecked="{Binding StartWithWindows}" Margin="0,0,28,0" />
+                <CheckBox Content="Pause when an app is fullscreen" IsChecked="{Binding PauseWhenFullscreen}" Margin="0,0,28,0"
                           ToolTip="While a game, fullscreen video or presentation covers a display, that display's wallpaper pauses. Saves GPU, CPU and battery." />
-            </StackPanel>
-            <TextBlock Grid.Column="1" Text="Closing this window keeps wallpapers running in the tray."
-                       Style="{StaticResource SecondaryText}" TextWrapping="Wrap" TextAlignment="Right"
-                       VerticalAlignment="Center" Margin="16,0,0,0" />
-        </Grid>
+                <CheckBox Content="Pause when an app is maximized" IsChecked="{Binding PauseWhenMaximized}"
+                          ToolTip="A maximized window hides the wallpaper on its display (only the taskbar is left), so that display's wallpaper pauses." />
+            </WrapPanel>
+            <DockPanel Margin="0,8,0,0">
+                <TextBlock DockPanel.Dock="Right" Text="{Binding VersionText}" Style="{StaticResource SecondaryText}" />
+                <TextBlock Text="Closing this window keeps wallpapers running in the tray."
+                           Style="{StaticResource SecondaryText}" />
+            </DockPanel>
+        </StackPanel>
     </Grid>
     </ScrollViewer>
 </Window>

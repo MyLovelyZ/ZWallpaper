@@ -8,3 +8,6 @@ obj/
 # libmpv is ~100 MB; download it instead of committing it (see lib/libmpv/README.md)
 lib/libmpv/*.dll
 lib/libmpv/*.7z
+
+# Release output (tools/publish.ps1)
+dist/

@@ -7,6 +7,7 @@ using Microsoft.Win32;
 using ZWallpaper.App.Services;
 using ZWallpaper.App.ViewModels;
 using ZWallpaper.Core;
+using ZWallpaper.Desktop;
 using ZWallpaper.Players;
 
 namespace ZWallpaper.App;
@@ -26,6 +27,7 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        ProcessHardening.Apply();
 
         _instance = SingleInstance.TryAcquire(InstanceName);
         if (_instance is null)
@@ -38,6 +40,31 @@ public partial class App : Application
 
         Log.Init(SettingsStore.DataDirectory);
         DispatcherUnhandledException += OnDispatcherUnhandledException;
+        // Crashes on background threads can't be stopped, but at least leave a trace in the log.
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+            Log.Error("Fatal unhandled exception", args.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            Log.Error("Unobserved task exception", args.Exception);
+            args.SetObserved();
+        };
+
+        try
+        {
+            await StartAsync(e);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Startup failed", ex);
+            MessageBox.Show($"ZWallpaper couldn't start:\n\n{ex.Message}\n\nDetails are in {Log.FilePath}",
+                "ZWallpaper", MessageBoxButton.OK, MessageBoxImage.Error);
+            _instance?.Dispose();
+            Shutdown(1);
+        }
+    }
+
+    private async Task StartAsync(StartupEventArgs e)
+    {
 
         // Draw this settings UI on the CPU. On some GPU/driver setups (seen on an Intel + NVIDIA
         // laptop) WPF's GPU path leaves every window blank white. A settings window gains nothing
@@ -62,7 +89,7 @@ public partial class App : Application
             exit: () => _ = ExitAsync(),
             isPaused: () => _vm.IsPaused);
 
-        _instance.ShowRequested += () => Dispatcher.BeginInvoke(ShowMainWindow);
+        _instance!.ShowRequested += () => Dispatcher.BeginInvoke(ShowMainWindow);
 
         // Monitor plugged/unplugged, resolution or scale changed: re-layout (debounced, these come in bursts).
         _displayChangeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -72,6 +99,7 @@ public partial class App : Application
             await _vm.OnDisplaysChangedAsync();
         };
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
 
         if (!e.Args.Contains("--minimized", StringComparer.OrdinalIgnoreCase))
             ShowMainWindow();
@@ -115,6 +143,17 @@ public partial class App : Application
             _displayChangeTimer?.Start();
         });
 
+    /// <summary>Locked (Win+L, lid closed, screen timeout lock): nobody sees the desktop, so save the GPU.</summary>
+    private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
+    {
+        if (_engine is null)
+            return;
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect)
+            _engine.SessionLocked = true;
+        else if (e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.ConsoleConnect)
+            _engine.SessionLocked = false;
+    }
+
     private async Task ExitAsync()
     {
         if (_exiting)
@@ -123,6 +162,7 @@ public partial class App : Application
         Log.Info("Exiting");
 
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
         _vm?.SaveNow();
         _tray?.Dispose();
         _window?.Close();

@@ -8,12 +8,19 @@ public static class StartupRegistration
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string ValueName = "ZWallpaper";
 
+    private static string Command => $"\"{Environment.ProcessPath}\" --minimized";
+
+    /// <summary>
+    /// True only if the entry starts <em>this</em> exe. An entry left by another copy (an old
+    /// install, a dev build) counts as off, so ticking the box points it here.
+    /// </summary>
     public static bool IsEnabled
     {
         get
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunKey);
-            return key?.GetValue(ValueName) is string;
+            return key?.GetValue(ValueName) is string value
+                && string.Equals(value, Command, StringComparison.OrdinalIgnoreCase);
         }
     }
 
@@ -21,7 +28,7 @@ public static class StartupRegistration
     {
         using var key = Registry.CurrentUser.CreateSubKey(RunKey, writable: true);
         if (enabled)
-            key.SetValue(ValueName, $"\"{Environment.ProcessPath}\" --minimized");
+            key.SetValue(ValueName, Command);
         else
             key.DeleteValue(ValueName, throwOnMissingValue: false);
     }

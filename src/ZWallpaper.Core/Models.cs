@@ -11,7 +11,8 @@ public enum FitMode
 }
 
 /// <summary>What to play on one monitor. Value equality, so changes are easy to detect.</summary>
-public sealed record VideoSettings(string Path, FitMode Fit = FitMode.Fill, bool Audio = false, int Volume = 50);
+/// <param name="Speed">Playback speed: 1 = normal, 0.5 = half speed, 2 = double speed.</param>
+public sealed record VideoSettings(string Path, FitMode Fit = FitMode.Fill, bool Audio = false, int Volume = 50, double Speed = 1.0);
 
 /// <summary>Saved per-monitor configuration.</summary>
 public sealed class MonitorSettings
@@ -20,6 +21,7 @@ public sealed class MonitorSettings
     public FitMode Fit { get; set; } = FitMode.Fill;
     public bool Audio { get; set; }
     public int Volume { get; set; } = 50;
+    public double Speed { get; set; } = 1.0;
 
     /// <summary>Was playing when the app last saved; restored at startup.</summary>
     public bool Active { get; set; }
@@ -34,6 +36,9 @@ public sealed class AppSettings
 
     /// <summary>Pause a display's wallpaper while a fullscreen app (game, video…) covers it.</summary>
     public bool PauseWhenFullscreen { get; set; } = true;
+
+    /// <summary>Pause a display's wallpaper while an app is maximized on it (the wallpaper is hidden anyway).</summary>
+    public bool PauseWhenMaximized { get; set; } = true;
 
     public MonitorSettings For(string monitorId)
     {

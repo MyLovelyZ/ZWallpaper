@@ -1,16 +1,28 @@
 # ZWallpaper
 
-Live wallpapers for Windows: images, music, and looping videos behind your desktop icons.
-See [docs/ROADMAP.md](docs/ROADMAP.md) for the plan.
+Live video wallpapers for Windows: a looping video behind your desktop icons, on every display.
+Free and open source under the [GNU GPL v3](LICENSE) (or later).
 
-## Status: Phase 1 (desktop app)
+> **Alpha:** it works, but hasn't been tested on many PCs yet. Problems? Open an issue and attach
+> `%AppData%\ZWallpaper\logs\zwallpaper.log`.
 
-### Run the app
-```
-dotnet run --project src/ZWallpaper.App
-```
-or start `src/ZWallpaper.App/bin/Debug/net10.0-windows/ZWallpaper.exe`.
+## Download
+1. Go to [**Releases**](../../releases) and download **ZWallpaper-win-Setup.exe**.
+2. Run it. If Windows says "Windows protected your PC" (the app isn't code-signed yet), click
+   **More info**, then **Run anyway**.
 
+Windows 11 or 10, 64-bit. Uninstall from Windows Settings > Apps.
+
+## Features
+- A different looping video on each display, decoded on the GPU
+- Fill / Fit / Stretch, optional sound and volume, playback speed 0.25× to 2×
+- Pauses by itself while a game or app is fullscreen or maximized on that display, and while the PC is locked
+- Renders on the graphics card that drives each display (saves battery on laptops with two GPUs)
+- System tray, Start with Windows, remembers your wallpapers
+
+Coming next: images, music, a wallpaper library. See [todo.md](todo.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## How to use
 1. Click a display in the **Displays** map (it mirrors your real monitor layout).
 2. **Browse…** for a video, or drop a video file anywhere on the window.
 3. Pick **Fit** (Fill / Fit / Stretch) and optionally **Play sound** + volume. These apply live.
@@ -20,9 +32,43 @@ Closing the window keeps wallpapers running in the tray; right-click the tray ic
 Settings live in `%AppData%\ZWallpaper\settings.json`, logs in `%AppData%\ZWallpaper\logs\`.
 Running wallpapers come back when the app starts again (and at sign-in with **Start with Windows**).
 
+## For developers
+
+### Run from source
+```
+dotnet run --project src/ZWallpaper.App
+```
+or start `src/ZWallpaper.App/bin/Debug/net10.0-windows/ZWallpaper.exe`.
+
 ### Prerequisites (to build)
 - .NET 10 SDK: `winget install Microsoft.DotNet.SDK.10`
 - `libmpv-2.dll` in `lib/libmpv/`: see [lib/libmpv/README.md](lib/libmpv/README.md)
+
+### Build a release (exe + installer)
+```
+.\tools\publish.ps1                  # version from src/ZWallpaper.App/ZWallpaper.App.csproj
+.\tools\publish.ps1 -Version 0.2.0   # or pick one
+```
+Output in `dist\releases\`:
+- `ZWallpaper-win-Setup.exe`: the installer to give people. No admin prompt; installs to
+  `%LocalAppData%\ZWallpaper`, adds Start menu and desktop shortcuts, uninstalls from
+  Windows Settings > Apps.
+- `ZWallpaper-win-Portable.zip`: unzip anywhere and run `ZWallpaper.exe`.
+- `*.nupkg`, `releases.win.json`: the update feed (uploaded with each GitHub release).
+
+The build includes the .NET runtime, so users don't need to install anything.
+The installer is made with [Velopack](https://velopack.io); its `vpk` tool comes in with
+`dotnet tool restore` (the script does that). Builds aren't code-signed yet, so Windows
+SmartScreen shows a warning when the installer is downloaded. What's left before a public
+release is in [todo.md](todo.md).
+
+### Publish a release on GitHub
+1. Set the new version in `src/ZWallpaper.App/ZWallpaper.App.csproj` (`<Version>`), e.g.
+   `0.1.0-alpha.2`. A suffix like `-alpha.2` or `-beta.1` makes it a pre-release; `1.0.0` is a normal release.
+2. Write what changed in `docs/release-notes/<version>.md` (shown on the release page).
+3. Commit and push.
+4. `.\tools\publish.ps1 -GitHub` builds it, creates the `v<version>` release on GitHub and
+   uploads the installer. Needs the GitHub CLI, logged in (`gh auth login`).
 
 ### Proof-of-concept console app (Phase 0)
 ```

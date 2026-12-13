@@ -26,9 +26,16 @@ public sealed class SettingsStore
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), JsonOptions) ?? new AppSettings();
+            {
+                var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), JsonOptions) ?? new AppSettings();
+                // A hand-edited file can hold nulls where the app expects values.
+                settings.Monitors ??= new();
+                foreach (var key in settings.Monitors.Where(kv => kv.Value is null).Select(kv => kv.Key).ToList())
+                    settings.Monitors.Remove(key);
+                return settings;
+            }
         }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
         {
             Log.Error($"Could not read {FilePath}; starting with defaults", ex);
             TryBackupCorruptFile();

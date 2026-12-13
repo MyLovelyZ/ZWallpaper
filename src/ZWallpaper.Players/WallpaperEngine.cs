@@ -23,7 +23,9 @@ public sealed class WallpaperEngine : IAsyncDisposable
     private DesktopHost? _host;
     private volatile bool _paused;
     private volatile bool _pauseWhenFullscreen = true;
-    private bool _disposed;
+    private volatile bool _pauseWhenMaximized = true;
+    private volatile bool _sessionLocked;
+    private volatile bool _disposed;
 
     public WallpaperEngine()
     {
@@ -37,17 +39,13 @@ public sealed class WallpaperEngine : IAsyncDisposable
     public bool IsPaused => _paused;
 
     /// <summary>Pause a monitor's wallpaper while a fullscreen app covers that monitor.</summary>
-    public bool PauseWhenFullscreen
-    {
-        get => _pauseWhenFullscreen;
-        set
-        {
-            _pauseWhenFullscreen = value;
-            if (!value)
-                foreach (var wp in _active.Values)
-                    UpdatePause(wp, autoReason: null);
-        }
-    }
+    public bool PauseWhenFullscreen { get => _pauseWhenFullscreen; set => _pauseWhenFullscreen = value; }
+
+    /// <summary>Pause a monitor's wallpaper while an app is maximized on that monitor.</summary>
+    public bool PauseWhenMaximized { get => _pauseWhenMaximized; set => _pauseWhenMaximized = value; }
+
+    /// <summary>The Windows session is locked: nobody can see the desktop, so everything pauses.</summary>
+    public bool SessionLocked { get => _sessionLocked; set => _sessionLocked = value; }
 
     public bool IsActive(string monitorId) => _active.ContainsKey(monitorId);
 
@@ -70,7 +68,17 @@ public sealed class WallpaperEngine : IAsyncDisposable
         if (!_active.TryGetValue(monitorId, out var wp))
             return;
         _wanted[monitorId] = settings;
-        try { wp.Apply(settings); }
+        try
+        {
+            double oldSpeed = wp.Settings.Speed;
+            lock (wp)
+            {
+                wp.Apply(settings);
+                RaiseStatus(wp); // refresh the "· 0.5× speed" part of the status
+            }
+            if (oldSpeed != settings.Speed)
+                Log.Info($"Speed on {monitorId}: {settings.Speed:0.##}x requested, mpv reports {wp.ReadSpeed():0.##}x");
+        }
         catch (Exception ex) { Log.Error($"Live update failed on {monitorId}", ex); }
     }
 
@@ -89,8 +97,9 @@ public sealed class WallpaperEngine : IAsyncDisposable
     }
 
     /// <summary>
-    /// Every 750 ms: is a fullscreen app covering a monitor with a wallpaper? Then pause that one.
-    /// Polling is simple and cheap (one EnumWindows), and catches every way of going fullscreen.
+    /// Every 750 ms: is a fullscreen (or maximized) app hiding a monitor with a wallpaper? Then pause
+    /// that one. Polling is simple and cheap (one EnumWindows), and catches every way of going fullscreen.
+    /// Option changes take effect on the next tick.
     /// </summary>
     private async Task WatchFullscreenAsync(CancellationToken ct)
     {
@@ -99,18 +108,24 @@ public sealed class WallpaperEngine : IAsyncDisposable
         {
             while (await timer.WaitForNextTickAsync(ct))
             {
-                if (!_pauseWhenFullscreen)
-                    continue;
                 var active = _active.Values.ToArray();
                 if (active.Length == 0)
                     continue;
                 try
                 {
-                    var fullscreen = FullscreenDetector.Find(active.Select(w => w.Bounds).ToArray());
+                    foreach (var wp in active)
+                        wp.CheckAlive(); // explorer restarted under us? (backstop for WM_DESTROY)
+
+                    bool locked = _sessionLocked, fs = _pauseWhenFullscreen, max = _pauseWhenMaximized;
+                    var covering = !locked && (fs || max)
+                        ? FullscreenDetector.Find(active.Select(w => w.Bounds).ToArray(), includeMaximized: max)
+                        : [];
                     foreach (var wp in active)
                     {
-                        var cover = fullscreen.FirstOrDefault(w => w.Covers(wp.Bounds));
-                        UpdatePause(wp, cover is null ? null : $"{cover.AppName} is fullscreen on this display");
+                        var reason = locked
+                            ? "Paused while the PC is locked"
+                            : covering.FirstOrDefault(w => w.Covers(wp.Bounds) && (w.IsMaximized ? max : fs))?.Describe();
+                        UpdatePause(wp, reason); // no-op unless something changed
                     }
                 }
                 catch (Exception ex)
@@ -153,7 +168,11 @@ public sealed class WallpaperEngine : IAsyncDisposable
         if (wp.IsPaused)
             Raise(wp.MonitorId, WallpaperStatus.Paused, _paused ? null : wp.AutoPauseReason);
         else if (wp.Info is not null) // otherwise it hasn't started yet; Started will report it
-            Raise(wp.MonitorId, WallpaperStatus.Playing, wp.Info.Summary);
+        {
+            double speed = wp.Settings.Speed;
+            var detail = Math.Abs(speed - 1.0) < 0.001 ? wp.Info.Summary : $"{wp.Info.Summary} · {speed:0.##}× speed";
+            Raise(wp.MonitorId, WallpaperStatus.Playing, detail);
+        }
     }
 
     /// <summary>Makes the running wallpapers match the wanted ones on the monitors connected right now.</summary>
@@ -192,13 +211,15 @@ public sealed class WallpaperEngine : IAsyncDisposable
                         if (wp.Bounds != monitor.Bounds)
                             await wp.MoveAsync(monitor.Bounds);
                         if (wp.Settings != settings)
-                            wp.Apply(settings);
+                            lock (wp)
+                                wp.Apply(settings);
                         continue;
                     }
 
                     Raise(id, WallpaperStatus.Starting, null);
                     var host = await GetHostAsync();
-                    wp = await VideoWallpaper.StartAsync(_thread, host, id, monitor.Bounds, settings, Log.Info,
+                    var gpu = GpuAdapters.AdapterFor(monitor.DeviceName);
+                    wp = await VideoWallpaper.StartAsync(_thread, host, id, monitor.Bounds, settings, Log.Info, gpu: gpu,
                         beforeLoad: w =>
                         {
                             w.Started += RaiseStatus;
@@ -208,7 +229,7 @@ public sealed class WallpaperEngine : IAsyncDisposable
                                 UpdatePause(w, autoReason: null);
                         });
                     _active[id] = wp;
-                    Log.Info($"Started {settings.Path} on {monitor.DeviceName} {monitor.Bounds}");
+                    Log.Info($"Started {settings.Path} on {monitor.DeviceName} {monitor.Bounds}, GPU: {gpu ?? "system default"}");
                 }
                 catch (DllNotFoundException)
                 {
@@ -242,6 +263,12 @@ public sealed class WallpaperEngine : IAsyncDisposable
     /// <summary>Our window vanished (explorer restarted): drop it and re-attach once the desktop is back.</summary>
     private void OnLost(VideoWallpaper lost) => _ = Task.Run(async () =>
     {
+        try { await RecoverAsync(lost); }
+        catch (Exception ex) { Log.Error($"Re-attaching on {lost.MonitorId} failed", ex); }
+    });
+
+    private async Task RecoverAsync(VideoWallpaper lost)
+    {
         Log.Info($"Wallpaper window on {lost.MonitorId} was destroyed; re-attaching");
         Raise(lost.MonitorId, WallpaperStatus.Starting, "Desktop was reset, re-attaching…");
 
@@ -269,7 +296,13 @@ public sealed class WallpaperEngine : IAsyncDisposable
             if (_active.ContainsKey(lost.MonitorId))
                 return;
         }
-    });
+
+        if (!_disposed && _wanted.ContainsKey(lost.MonitorId) && !_active.ContainsKey(lost.MonitorId))
+        {
+            Log.Info($"Gave up re-attaching on {lost.MonitorId}");
+            Raise(lost.MonitorId, WallpaperStatus.Error, "Couldn't reattach to the desktop. Press Apply to try again.");
+        }
+    }
 
     private void Raise(string monitorId, WallpaperStatus status, string? detail)
     {

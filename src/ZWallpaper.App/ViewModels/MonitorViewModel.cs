@@ -13,6 +13,7 @@ public sealed class MonitorViewModel : ObservableObject
     private FitMode _fit;
     private bool _audio;
     private int _volume;
+    private double _speed;
     private WallpaperStatus _status = WallpaperStatus.Stopped;
     private string? _statusDetail;
     private double _x, _y, _w, _h;
@@ -24,6 +25,8 @@ public sealed class MonitorViewModel : ObservableObject
         _fit = saved.Fit;
         _audio = saved.Audio;
         _volume = Math.Clamp(saved.Volume, 0, 100);
+        _speed = ClampSpeed(saved.Speed);
+        ResetSpeedCommand = new RelayCommand(() => Speed = 1.0, () => Math.Abs(_speed - 1.0) > 0.001);
     }
 
     /// <summary>Fit, sound or volume changed: apply to the running wallpaper right away.</summary>
@@ -99,7 +102,30 @@ public sealed class MonitorViewModel : ObservableObject
     public bool Audio { get => _audio; set { if (SetProperty(ref _audio, value)) OnLiveChanged(); } }
     public int Volume { get => _volume; set { if (SetProperty(ref _volume, Math.Clamp(value, 0, 100))) OnLiveChanged(); } }
 
-    public VideoSettings? ToVideoSettings() => _videoPath is null ? null : new VideoSettings(_videoPath, _fit, _audio, _volume);
+    public const double MinSpeed = 0.25, MaxSpeed = 2.0;
+
+    /// <summary>Playback speed, 0.25× to 2×. Applied live.</summary>
+    public double Speed
+    {
+        get => _speed;
+        set
+        {
+            // Round away slider noise like 0.7500000001.
+            if (!SetProperty(ref _speed, ClampSpeed(value)))
+                return;
+            OnPropertyChanged(nameof(SpeedText));
+            OnLiveChanged();
+        }
+    }
+
+    public string SpeedText => Math.Abs(_speed - 1.0) < 0.001 ? "1× (normal)" : $"{_speed:0.##}×";
+
+    public RelayCommand ResetSpeedCommand { get; }
+
+    private static double ClampSpeed(double v) => Math.Round(Math.Clamp(double.IsFinite(v) ? v : 1.0, MinSpeed, MaxSpeed), 2);
+
+    public VideoSettings? ToVideoSettings() =>
+        _videoPath is null ? null : new VideoSettings(_videoPath, _fit, _audio, _volume, _speed);
 
     /// <summary>Copies settings into the saved model. Doesn't touch <see cref="MonitorSettings.Active"/>.</summary>
     public void SaveTo(MonitorSettings s)
@@ -108,6 +134,7 @@ public sealed class MonitorViewModel : ObservableObject
         s.Fit = _fit;
         s.Audio = _audio;
         s.Volume = _volume;
+        s.Speed = _speed;
     }
 
     private void OnLiveChanged()

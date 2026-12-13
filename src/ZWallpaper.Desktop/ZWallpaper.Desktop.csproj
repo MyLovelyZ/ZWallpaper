@@ -2,5 +2,7 @@
   <!-- All Windows desktop plumbing: Progman/WorkerW, monitors, the wallpaper surface window. -->
   <PropertyGroup>
     <RootNamespace>ZWallpaper.Desktop</RootNamespace>
+    <!-- GpuAdapters calls DXGI's COM interfaces through function pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 </Project>

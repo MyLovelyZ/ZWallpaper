@@ -5,18 +5,24 @@ using static ZWallpaper.Desktop.Native.NativeMethods;
 
 namespace ZWallpaper.Desktop;
 
-/// <summary>A visible app window that covers a whole monitor (a game, fullscreen video, presentation…).</summary>
-public sealed record FullscreenWindow(IntPtr Handle, ScreenRect Bounds, uint ProcessId, string ClassName)
+/// <summary>
+/// A visible app window that hides a monitor's wallpaper: either fullscreen (covers the whole monitor)
+/// or maximized (fills the monitor except the taskbar).
+/// </summary>
+public sealed record FullscreenWindow(IntPtr Handle, ScreenRect Bounds, uint ProcessId, string ClassName, bool IsMaximized)
 {
-    public bool Covers(ScreenRect area) => FullscreenDetector.Covers(Bounds, area);
+    /// <summary>Fullscreen: covers all of <paramref name="monitor"/>. Maximized: is maximized on it.</summary>
+    public bool Covers(ScreenRect monitor) =>
+        IsMaximized ? FullscreenDetector.CenterIn(Bounds, monitor) : FullscreenDetector.Covers(Bounds, monitor);
+
+    public string Describe() => $"{AppName} is {(IsMaximized ? "maximized" : "fullscreen")} on this display";
 
     /// <summary>Friendly app name, e.g. "Google Chrome", falling back to the process name.</summary>
     public string AppName => FullscreenDetector.AppNameOf(ProcessId);
 }
 
 /// <summary>
-/// Finds windows that cover entire monitors. A maximized window doesn't count while the taskbar
-/// is visible, because it only covers the work area.
+/// Finds windows that hide monitors: fullscreen ones, and optionally maximized ones.
 /// </summary>
 public static class FullscreenDetector
 {
@@ -30,8 +36,9 @@ public static class FullscreenDetector
 
     private static readonly ConcurrentDictionary<uint, string> AppNames = new();
 
-    /// <summary>Visible app windows that fully cover at least one of <paramref name="areas"/>.</summary>
-    public static List<FullscreenWindow> Find(IReadOnlyCollection<ScreenRect> areas)
+    /// <summary>Visible app windows that fully cover at least one of <paramref name="areas"/>
+    /// (or, with <paramref name="includeMaximized"/>, are maximized on one of them). Top-most first.</summary>
+    public static List<FullscreenWindow> Find(IReadOnlyCollection<ScreenRect> areas, bool includeMaximized = false)
     {
         var result = new List<FullscreenWindow>();
         if (areas.Count == 0)
@@ -48,12 +55,19 @@ public static class FullscreenDetector
             if ((ex & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) != 0)
                 return true;
 
+            // Layered windows faded (nearly) all the way out don't hide anything.
+            if ((ex & WS_EX_LAYERED) != 0 && GetLayeredWindowAttributes(h, out uint _, out byte alpha, out uint flags)
+                && (flags & LWA_ALPHA) != 0 && alpha < 16)
+                return true;
+
             // Cloaked = not actually shown (other virtual desktop, suspended UWP app…).
             if (DwmGetWindowAttribute(h, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
                 return true;
 
             var bounds = BoundsOf(h);
-            if (!areas.Any(a => Covers(bounds, a)))
+            bool fullscreen = areas.Any(a => Covers(bounds, a));
+            bool maximized = !fullscreen && includeMaximized && IsZoomed(h) && areas.Any(a => CenterIn(bounds, a));
+            if (!fullscreen && !maximized)
                 return true;
 
             GetWindowThreadProcessId(h, out uint pid);
@@ -63,7 +77,7 @@ public static class FullscreenDetector
             if (IgnoredClasses.Contains(cls))
                 return true;
 
-            result.Add(new FullscreenWindow(h, bounds, pid, cls));
+            result.Add(new FullscreenWindow(h, bounds, pid, cls, IsMaximized: maximized));
             return true;
         }, IntPtr.Zero);
 
@@ -72,6 +86,13 @@ public static class FullscreenDetector
 
     internal static bool Covers(ScreenRect window, ScreenRect area) =>
         window.Left <= area.Left && window.Top <= area.Top && window.Right >= area.Right && window.Bottom >= area.Bottom;
+
+    /// <summary>A maximized window belongs to the monitor its center is on.</summary>
+    internal static bool CenterIn(ScreenRect window, ScreenRect area)
+    {
+        int cx = window.Left + window.Width / 2, cy = window.Top + window.Height / 2;
+        return cx >= area.Left && cx < area.Right && cy >= area.Top && cy < area.Bottom;
+    }
 
     /// <summary>The visible frame (without the invisible resize borders), in physical pixels.</summary>
     private static ScreenRect BoundsOf(IntPtr h)
@@ -90,7 +111,8 @@ public static class FullscreenDetector
             using var p = Process.GetProcessById((int)pid);
             try
             {
-                var description = p.MainModule?.FileVersionInfo.FileDescription;
+                using var module = p.MainModule;
+                var description = module?.FileVersionInfo.FileDescription;
                 name = string.IsNullOrWhiteSpace(description) ? p.ProcessName : description.Trim();
             }
             catch

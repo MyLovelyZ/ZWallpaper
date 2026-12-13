@@ -34,6 +34,7 @@ public sealed class MainViewModel : ObservableObject
         _dispatcher = dispatcher;
 
         _engine.PauseWhenFullscreen = settings.PauseWhenFullscreen;
+        _engine.PauseWhenMaximized = settings.PauseWhenMaximized;
 
         _saveTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromMilliseconds(600) };
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); SaveNow(); };
@@ -105,6 +106,22 @@ public sealed class MainViewModel : ObservableObject
             OnPropertyChanged();
         }
     }
+
+    public bool PauseWhenMaximized
+    {
+        get => _settings.PauseWhenMaximized;
+        set
+        {
+            if (_settings.PauseWhenMaximized == value)
+                return;
+            _settings.PauseWhenMaximized = value;
+            _engine.PauseWhenMaximized = value;
+            SaveNow();
+            OnPropertyChanged();
+        }
+    }
+
+    public string VersionText => $"Version {AppInfo.Version}";
 
     public bool StartWithWindows
     {
@@ -195,7 +212,7 @@ public sealed class MainViewModel : ObservableObject
                 continue;
             }
             // Monitors that aren't connected right now start automatically when they are.
-            await _engine.SetAsync(id, new VideoSettings(saved.VideoPath, saved.Fit, saved.Audio, saved.Volume));
+            await _engine.SetAsync(id, new VideoSettings(saved.VideoPath, saved.Fit, saved.Audio, saved.Volume, saved.Speed));
         }
     }
 
@@ -253,6 +270,7 @@ public sealed class MainViewModel : ObservableObject
         {
             m.VideoPath = source.VideoPath;
             m.Fit = source.Fit;
+            m.Speed = source.Speed;
             m.Audio = false; // one soundtrack is enough
         }
         await StartAsync(Monitors.ToList());

@@ -43,17 +43,20 @@ public sealed class DesktopThread : IDisposable
             catch (Exception ex) { return Task.FromException<T>(ex); }
         }
 
-        ObjectDisposedException.ThrowIf(_stopped, this);
-
         var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _queue.Enqueue(() =>
+        // Checking _stopped and enqueueing under one lock means an item is either drained by the
+        // thread or rejected here: it can never be left in the queue with nobody to run it.
+        lock (_queue)
         {
-            try { tcs.SetResult(func()); }
-            catch (Exception ex) { tcs.SetException(ex); }
-        });
-
-        if (!PostThreadMessageW(_threadId, WM_INVOKE, IntPtr.Zero, IntPtr.Zero))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "PostThreadMessage failed");
+            ObjectDisposedException.ThrowIf(_stopped, this);
+            _queue.Enqueue(() =>
+            {
+                try { tcs.SetResult(func()); }
+                catch (Exception ex) { tcs.SetException(ex); }
+            });
+            if (!PostThreadMessageW(_threadId, WM_INVOKE, IntPtr.Zero, IntPtr.Zero))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "PostThreadMessage failed");
+        }
         return tcs.Task;
     }
 
@@ -75,8 +78,9 @@ public sealed class DesktopThread : IDisposable
             DispatchMessageW(ref msg);
         }
 
-        _stopped = true;
-        Drain(); // complete anything queued during shutdown so callers don't hang
+        lock (_queue)
+            _stopped = true;
+        Drain(); // run anything queued during shutdown so callers don't hang
     }
 
     private void Drain()
