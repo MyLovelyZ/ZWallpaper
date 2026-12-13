@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -20,21 +21,33 @@ public sealed class MainViewModel : ObservableObject
     private readonly AppSettings _settings;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _saveTimer;
+    private readonly Updater _updater;
+    private readonly Func<Task> _restartToUpdate;
 
     private MonitorViewModel? _selected;
     private double _layoutWidth, _layoutHeight;
     private bool _isPaused;
     private string? _message;
+    private string? _updateText;
+    private bool _checkingForUpdates;
 
-    public MainViewModel(WallpaperEngine engine, SettingsStore store, AppSettings settings, Dispatcher dispatcher)
+    /// <param name="restartToUpdate">Shuts the app down so the downloaded update installs, then restarts it.</param>
+    public MainViewModel(WallpaperEngine engine, SettingsStore store, AppSettings settings, Dispatcher dispatcher,
+        Updater updater, Func<Task> restartToUpdate)
     {
         _engine = engine;
         _store = store;
         _settings = settings;
         _dispatcher = dispatcher;
+        _updater = updater;
+        _restartToUpdate = restartToUpdate;
 
         _engine.PauseWhenFullscreen = settings.PauseWhenFullscreen;
         _engine.PauseWhenMaximized = settings.PauseWhenMaximized;
+        _engine.PauseOnBattery = settings.PauseOnBattery;
+        _engine.PauseInEnergySaver = settings.PauseInEnergySaver;
+        _updater.UpdateReady += _ => _dispatcher.BeginInvoke(RefreshUpdateState);
+        RefreshUpdateState();
 
         _saveTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromMilliseconds(600) };
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); SaveNow(); };
@@ -53,6 +66,9 @@ public sealed class MainViewModel : ObservableObject
         TogglePauseCommand = new RelayCommand(TogglePause);
         StopAllCommand = new RelayCommand(StopAllAsync);
         DismissMessageCommand = new RelayCommand(() => Message = null);
+        OpenLogFolderCommand = new RelayCommand(OpenLogFolder);
+        CheckForUpdatesCommand = new RelayCommand(CheckForUpdatesAsync, () => !_checkingForUpdates);
+        RestartToUpdateCommand = new RelayCommand(() => _restartToUpdate(), () => _updater.ReadyVersion is not null);
 
         RefreshMonitors();
     }
@@ -121,7 +137,54 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>Pause everything while on battery: wallpapers freeze on their current frame.</summary>
+    public bool PauseOnBattery
+    {
+        get => _settings.PauseOnBattery;
+        set
+        {
+            if (_settings.PauseOnBattery == value)
+                return;
+            _settings.PauseOnBattery = value;
+            _engine.PauseOnBattery = value;
+            SaveNow();
+            OnPropertyChanged();
+        }
+    }
+
+    public bool PauseInEnergySaver
+    {
+        get => _settings.PauseInEnergySaver;
+        set
+        {
+            if (_settings.PauseInEnergySaver == value)
+                return;
+            _settings.PauseInEnergySaver = value;
+            _engine.PauseInEnergySaver = value;
+            SaveNow();
+            OnPropertyChanged();
+        }
+    }
+
+    public bool CheckForUpdatesAutomatically
+    {
+        get => _settings.CheckForUpdates;
+        set
+        {
+            if (_settings.CheckForUpdates == value)
+                return;
+            _settings.CheckForUpdates = value;
+            SaveNow();
+            OnPropertyChanged();
+        }
+    }
+
     public string VersionText => $"Version {AppInfo.Version}";
+
+    /// <summary>Result of the last update check ("Up to date", "Version 0.2.0 is ready"…), or null.</summary>
+    public string? UpdateText { get => _updateText; private set => SetProperty(ref _updateText, value); }
+
+    public bool IsUpdateReady => _updater.ReadyVersion is not null;
 
     public bool StartWithWindows
     {
@@ -141,6 +204,9 @@ public sealed class MainViewModel : ObservableObject
     public RelayCommand TogglePauseCommand { get; }
     public RelayCommand StopAllCommand { get; }
     public RelayCommand DismissMessageCommand { get; }
+    public RelayCommand OpenLogFolderCommand { get; }
+    public RelayCommand CheckForUpdatesCommand { get; }
+    public RelayCommand RestartToUpdateCommand { get; }
 
     public void ShowError(string message) => _dispatcher.BeginInvoke(() => Message = message);
 
@@ -320,6 +386,43 @@ public sealed class MainViewModel : ObservableObject
         await _engine.StopAllAsync();
         foreach (var m in Monitors.Where(m => m.Status == WallpaperStatus.Error))
             m.SetStatus(WallpaperStatus.Stopped, null);
+    }
+
+    /// <summary>The log folder in Explorer, so people can attach the log to a bug report.</summary>
+    private void OpenLogFolder()
+    {
+        var folder = Log.FilePath is { } file ? Path.GetDirectoryName(file)! : SettingsStore.DataDirectory;
+        Directory.CreateDirectory(folder);
+        Process.Start(new ProcessStartInfo { FileName = folder, UseShellExecute = true })?.Dispose();
+    }
+
+    private async Task CheckForUpdatesAsync()
+    {
+        _checkingForUpdates = true;
+        UpdateText = "Checking for updates…";
+        try
+        {
+            var version = await _updater.CheckAndDownloadAsync();
+            UpdateText = version is null ? "ZWallpaper is up to date." : null;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Update check failed", ex);
+            UpdateText = $"Couldn't check for updates: {ex.Message}";
+        }
+        finally
+        {
+            _checkingForUpdates = false;
+            RefreshUpdateState();
+        }
+    }
+
+    private void RefreshUpdateState()
+    {
+        if (_updater.ReadyVersion is { } ready)
+            UpdateText = $"Version {ready} is ready to install.";
+        OnPropertyChanged(nameof(IsUpdateReady));
+        CommandManager.InvalidateRequerySuggested();
     }
 
     public void TogglePause()

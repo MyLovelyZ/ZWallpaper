@@ -117,7 +117,17 @@ public sealed class MpvPlayer : IDisposable
         _eventThread.Start();
     }
 
-    public void Load(string path) => Command("loadfile", path);
+    /// <param name="start">Start this many seconds into the file (e.g. to continue where an earlier player left off).</param>
+    public void Load(string path, double? start = null)
+    {
+        if (start is > 0)
+            // hr-seek=no: start at the nearest keyframe instead of decoding up to the exact spot,
+            // which on a 4K video takes a couple of seconds of black screen.
+            Command("loadfile", path, "replace", "-1",
+                "start=" + start.Value.ToString("0.###", CultureInfo.InvariantCulture) + ",hr-seek=no");
+        else
+            Command("loadfile", path);
+    }
 
     public void Command(params string[] args)
     {

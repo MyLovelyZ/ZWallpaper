@@ -34,6 +34,15 @@ public sealed class SingleInstance : IDisposable
         return new SingleInstance(mutex, showEvent);
     }
 
+    /// <summary>Another instance holds the lock right now.</summary>
+    public static bool IsRunning(string name)
+    {
+        if (!Mutex.TryOpenExisting($@"Local\{name}.Instance", out var mutex))
+            return false;
+        mutex.Dispose();
+        return true;
+    }
+
     public static void SignalExisting(string name)
     {
         if (EventWaitHandle.TryOpenExisting($@"Local\{name}.Show", out var ev))

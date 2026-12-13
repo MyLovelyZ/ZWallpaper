@@ -17,8 +17,11 @@ public sealed record FullscreenWindow(IntPtr Handle, ScreenRect Bounds, uint Pro
 
     public string Describe() => $"{AppName} is {(IsMaximized ? "maximized" : "fullscreen")} on this display";
 
+    /// <summary>Known name, if any; otherwise <see cref="AppName"/> looks it up from the process.</summary>
+    public string? Name { get; init; }
+
     /// <summary>Friendly app name, e.g. "Google Chrome", falling back to the process name.</summary>
-    public string AppName => FullscreenDetector.AppNameOf(ProcessId);
+    public string AppName => Name ?? FullscreenDetector.AppNameOf(ProcessId);
 }
 
 /// <summary>

@@ -176,6 +176,8 @@ internal static class Program
 
         if (opt.NoFlip)
             o["d3d11-flip"] = "no";
+        foreach (var (name, value) in opt.MpvOptions)
+            o[name] = value;
         return o;
     }
 

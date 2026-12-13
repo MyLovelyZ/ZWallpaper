@@ -4,6 +4,7 @@
     -GitHub, publishes it on the repository's GitHub Releases page.
 
 .DESCRIPTION
+    0. dotnet test: the engine tests must pass.
     1. dotnet publish: Release build, .NET runtime included (users don't need to install .NET),
        precompiled for a faster start. Output: dist\publish (what gets installed).
     2. vpk pack (Velopack): wraps that folder into
@@ -79,6 +80,10 @@ try {
         if (-not $env:VPK_TOKEN) { throw 'Not logged in to GitHub: gh auth login' }
     }
 
+    Write-Host '==> Running tests' -ForegroundColor Cyan
+    & $dotnet test (Join-Path $root 'tests\ZWallpaper.Tests') -c Release -nologo --verbosity quiet
+    if ($LASTEXITCODE) { throw 'Tests failed' }
+
     Write-Host "==> Building ZWallpaper $Version (Release, self-contained)" -ForegroundColor Cyan
     if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }
     & $dotnet publish $appProject -p:PublishProfile=win-x64 -p:Version=$Version -nologo
@@ -107,7 +112,7 @@ try {
         '--packId', 'ZWallpaper',
         '--packVersion', $Version,
         '--packTitle', 'ZWallpaper',
-        '--packAuthors', 'ZWallpaper',
+        '--packAuthors', 'MyLovelyZ',
         '--runtime', 'win-x64',
         '--packDir', $publishDir,
         '--mainExe', 'ZWallpaper.exe',

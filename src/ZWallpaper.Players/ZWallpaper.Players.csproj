@@ -5,6 +5,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The engine's fake-desktop tests. -->
+    <InternalsVisibleTo Include="ZWallpaper.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\ZWallpaper.Core\ZWallpaper.Core.csproj" />
     <ProjectReference Include="..\ZWallpaper.Desktop\ZWallpaper.Desktop.csproj" />
     <ProjectReference Include="..\ZWallpaper.Mpv\ZWallpaper.Mpv.csproj" />

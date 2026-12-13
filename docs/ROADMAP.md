@@ -55,7 +55,7 @@ Recommended order: 0 → 1 → 3 → 4 → 2 → 5 → 6 → 7.
       (resolution, codec, fps, GPU vs CPU decoding)
 - [x] Settings in `%AppData%\ZWallpaper\settings.json`, keyed by stable monitor IDs; running
       wallpapers restored at startup
-- [x] Tray icon (close = hide to tray), single instance, Start with Windows (`--minimized`)
+- [x] Tray icon (close = window freed, app stays in tray), single instance, Start with Windows (`--minimized`)
 - [x] UI renders on the CPU: on this PC, WPF's GPU path leaves windows blank (any WPF app)
 - [ ] Not yet verified by hand: explorer.exe restart recovery, monitor hot-plug, sign-in autostart
 
@@ -74,7 +74,12 @@ Recommended order: 0 → 1 → 3 → 4 → 2 → 5 → 6 → 7.
 - [x] Pause while the PC is locked
 - [x] Render each wallpaper on the GPU that drives its monitor (no cross-GPU copies, the other GPU can sleep)
 - [x] mpv `profile=fast`: on Intel UHD, a 4K60 video went from 84 % GPU + dropped frames to 43 % and none
-- [ ] Pause on battery / power saver and while the display is off (`RegisterPowerSettingNotification`)
+- [x] Pause while the display is off (`PowerSettingRegisterNotification`, GUID_CONSOLE_DISPLAY_STATE)
+- [x] Unload the player after 60 s out of sight (fullscreen app, lock, screen off), reload at the same spot
+  (keyframe seek) when visible: a paused 4K60 player still holds ~590 MB, unloaded ~105 MB. Reload ~0.6 s.
+  Not for maximized windows, which come and go too often for a black blink each time.
+- [x] Settings window built on open and thrown away on close, then the working set is trimmed
+- [x] Pause on battery and while Energy Saver is on (options, on by default; still frame, never unloaded)
 - [ ] Optional "High quality" toggle (mpv's default scalers) for strong GPUs
 - Measured (1080p60 H.264 on the 2560×1600 screen, Intel UHD): 0.6 % CPU, 25 % GPU 3D, ~280 MB, flat
   over 3 minutes, 0 dropped frames
@@ -95,9 +100,11 @@ Recommended order: 0 → 1 → 3 → 4 → 2 → 5 → 6 → 7.
 - [x] Version shown in the window and written to the log
 - Remaining release work is tracked in [todo.md](../todo.md).
 - [x] Licence: GPL-3.0-or-later for ZWallpaper, which also covers the bundled GPL libmpv
-- Auto-update (Velopack `UpdateManager`); trim the 123 MB libmpv if possible
-- Code signing (SmartScreen warns on unsigned downloads)
-- Crash reporting or "send log" in the UI; automated tests for the engine's state handling
+- [x] Auto-update (Velopack `UpdateManager` + GitHub Releases), "Restart to update" in tray and window
+- [x] Tray icon without Windows Forms (Shell_NotifyIcon + Win32 menu): installer 130 → 116 MB
+- [x] "Open log folder" button; engine tests against a fake desktop (`tests/ZWallpaper.Tests`)
+- [x] Publisher "MyLovelyZ"; install / uninstall / update tested on the dev PC
+- Code signing (SmartScreen warns on unsigned downloads): apply at SignPath Foundation
 - Keep libmpv/FFmpeg updated: video decoders are the main attack surface for malicious files
 - Known, harmless: each wallpaper start/stop leaves 2 handles behind inside the GPU driver
   (measured: 0 with mpv's GPU output off); playing and switching videos doesn't

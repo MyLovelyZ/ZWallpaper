@@ -3,35 +3,31 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <UseWPF>true</UseWPF>
-    <!-- Only for the tray icon (NotifyIcon). -->
-    <UseWindowsForms>true</UseWindowsForms>
+    <!-- No Windows Forms: the tray icon uses Shell_NotifyIcon directly, which keeps ~8 MB of
+         WinForms out of the download. The tray code calls a few uxtheme exports through pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>ZWallpaper.App</RootNamespace>
     <AssemblyName>ZWallpaper</AssemblyName>
-    <Version>0.1.0-alpha.1</Version>
+    <Version>0.1.0-alpha.2</Version>
     <!-- libmpv-2.dll is 64-bit. -->
     <PlatformTarget>x64</PlatformTarget>
     <!-- Per-Monitor DPI v2 + Windows 10 compatibility (needed for layered child windows). -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\zwallpaper.ico</ApplicationIcon>
-    <!-- WPF0001: Application.ThemeMode (the built-in Windows 11 Fluent theme) is marked experimental.
-         WFO0003: WinForms analyzer wants DPI set via its own API; this is a WPF app, which reads the manifest. -->
-    <NoWarn>$(NoWarn);WPF0001;WFO0003</NoWarn>
+    <!-- WPF0001: Application.ThemeMode (the built-in Windows 11 Fluent theme) is marked experimental. -->
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
     <!-- Our own Main (Program.cs) instead of the one WPF generates, so Velopack runs first. -->
     <StartupObject>ZWallpaper.App.Program</StartupObject>
     <!-- Release packaging settings live in Properties/PublishProfiles/win-x64.pubxml (tools/publish.ps1). -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <Product>ZWallpaper</Product>
     <Description>Live video wallpapers for Windows</Description>
+    <!-- Lighter at rest: no background GC thread. Collections here are tiny, so pauses are unnoticeable. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Velopack" Version="1.2.161" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <!-- WinForms is only here for NotifyIcon; keep its types out of the global namespace. -->
-    <Using Remove="System.Windows.Forms" />
-    <Using Remove="System.Drawing" />
   </ItemGroup>
 
   <ItemGroup>

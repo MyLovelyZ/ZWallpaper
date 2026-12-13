@@ -40,6 +40,15 @@ public sealed class AppSettings
     /// <summary>Pause a display's wallpaper while an app is maximized on it (the wallpaper is hidden anyway).</summary>
     public bool PauseWhenMaximized { get; set; } = true;
 
+    /// <summary>Pause all wallpapers while the PC runs on battery (they show a still frame).</summary>
+    public bool PauseOnBattery { get; set; } = true;
+
+    /// <summary>Pause all wallpapers while Windows' Energy Saver (Battery Saver) is on.</summary>
+    public bool PauseInEnergySaver { get; set; } = true;
+
+    /// <summary>Look for a new version on GitHub at startup and twice a day.</summary>
+    public bool CheckForUpdates { get; set; } = true;
+
     public MonitorSettings For(string monitorId)
     {
         if (!Monitors.TryGetValue(monitorId, out var s))

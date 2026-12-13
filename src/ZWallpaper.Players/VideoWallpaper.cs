@@ -5,12 +5,19 @@ using ZWallpaper.Mpv;
 
 namespace ZWallpaper.Players;
 
-/// <summary>A looping video on one monitor: a <see cref="WallpaperWindow"/> plus an <see cref="MpvPlayer"/>.</summary>
-public sealed class VideoWallpaper : IAsyncDisposable
+/// <summary>
+/// A looping video on one monitor: a <see cref="WallpaperWindow"/> plus an <see cref="MpvPlayer"/>.
+/// While nobody can see it for a long time, the player can be unloaded (<see cref="Suspend"/>) to give
+/// its memory back, and loaded again later at the same spot (<see cref="Resume"/>); the window stays.
+/// </summary>
+internal sealed class VideoWallpaper : IWallpaper
 {
     private readonly DesktopThread _thread;
     private readonly WallpaperWindow _window;
-    private readonly MpvPlayer _player;
+    private readonly string? _gpu;
+    private readonly Action<string>? _log;
+    private MpvPlayer? _player;
+    private double? _resumeAt;
     private int _disposed;
     private int _lost;
 
@@ -22,21 +29,26 @@ public sealed class VideoWallpaper : IAsyncDisposable
     /// <summary>Whether mpv is currently paused (for any reason).</summary>
     public bool IsPaused { get; private set; }
 
-    /// <summary>Why the engine paused this automatically (e.g. "Chrome is fullscreen"), or null.</summary>
-    public string? AutoPauseReason { get; internal set; }
+    public string? AutoPauseReason { get; set; }
+    public DateTime? HiddenSince { get; set; }
+    public DateTime? ReloadFailedAt { get; set; }
 
-    public event Action<VideoWallpaper>? Started;
-    public event Action<VideoWallpaper, string>? Failed;
+    /// <summary>The player is unloaded to save memory; the window shows black until <see cref="Resume"/>.</summary>
+    public bool IsSuspended => _player is null;
+
+    public event Action<IWallpaper>? Started;
+    public event Action<IWallpaper, string>? Failed;
 
     /// <summary>The window was destroyed by someone else, typically because explorer.exe restarted.</summary>
-    public event Action<VideoWallpaper>? Lost;
+    public event Action<IWallpaper>? Lost;
 
-    private VideoWallpaper(DesktopThread thread, WallpaperWindow window, MpvPlayer player,
+    private VideoWallpaper(DesktopThread thread, WallpaperWindow window, string? gpu, Action<string>? log,
         string monitorId, ScreenRect bounds, VideoSettings settings)
     {
         _thread = thread;
         _window = window;
-        _player = player;
+        _gpu = gpu;
+        _log = log;
         MonitorId = monitorId;
         Bounds = bounds;
         Settings = settings;
@@ -46,7 +58,7 @@ public sealed class VideoWallpaper : IAsyncDisposable
     /// <param name="gpu">GPU to decode and render on (DXGI adapter description), or null for the system default.
     /// Use the one driving the monitor: see <see cref="GpuAdapters.AdapterFor"/>.</param>
     public static async Task<VideoWallpaper> StartAsync(DesktopThread thread, DesktopHost host, string monitorId,
-        ScreenRect bounds, VideoSettings settings, Action<string>? log = null, Action<VideoWallpaper>? beforeLoad = null,
+        ScreenRect bounds, VideoSettings settings, Action<string>? log = null, Action<IWallpaper>? beforeLoad = null,
         string? gpu = null)
     {
         EnsureLocalFile(settings.Path);
@@ -57,23 +69,18 @@ public sealed class VideoWallpaper : IAsyncDisposable
             return w;
         });
 
+        var wallpaper = new VideoWallpaper(thread, window, gpu, log, monitorId, bounds, settings);
         MpvPlayer player;
         try
         {
-            var options = PropertiesFor(settings);
-            if (!string.IsNullOrEmpty(gpu))
-                options["d3d11-adapter"] = gpu;
-            player = new MpvPlayer(window.Handle, options, log);
+            player = wallpaper.CreatePlayer(paused: false);
         }
         catch
         {
             await thread.InvokeAsync(window.Dispose);
             throw;
         }
-
-        var wallpaper = new VideoWallpaper(thread, window, player, monitorId, bounds, settings);
-        player.PlaybackStarted += info => { wallpaper.Info = info; wallpaper.Started?.Invoke(wallpaper); };
-        player.PlaybackFailed += error => wallpaper.Failed?.Invoke(wallpaper, error);
+        wallpaper._player = player;
         window.Destroyed += (_, _) => wallpaper.OnWindowDestroyed();
 
         try
@@ -89,17 +96,69 @@ public sealed class VideoWallpaper : IAsyncDisposable
         return wallpaper;
     }
 
+    private MpvPlayer CreatePlayer(bool paused)
+    {
+        var options = PropertiesFor(Settings);
+        if (!string.IsNullOrEmpty(_gpu))
+            options["d3d11-adapter"] = _gpu;
+        if (paused)
+            options["pause"] = "yes"; // shows the first frame, then holds it
+        var player = new MpvPlayer(_window.Handle, options, _log);
+        player.PlaybackStarted += info => { Info = info; Started?.Invoke(this); };
+        player.PlaybackFailed += error => Failed?.Invoke(this, error);
+        return player;
+    }
+
+    /// <summary>
+    /// Unloads the player: its decoder, GPU textures and buffers (hundreds of MB for a 4K video) are freed.
+    /// Remembers the position so <see cref="Resume"/> continues from there.
+    /// Call under lock(this), and not on the desktop thread (mpv's teardown needs it pumping).
+    /// </summary>
+    public void Suspend()
+    {
+        if (_player is not { } player || Volatile.Read(ref _disposed) == 1)
+            return;
+        _resumeAt = double.TryParse(player.GetProperty("time-pos"), NumberStyles.Float, CultureInfo.InvariantCulture, out var t) ? t : null;
+        _player = null;
+        player.Dispose();
+    }
+
+    /// <summary>Loads the player again after <see cref="Suspend"/>, at the remembered position.
+    /// Call under lock(this), like <see cref="Suspend"/>.</summary>
+    public void Resume(bool paused)
+    {
+        if (_player is not null || Volatile.Read(ref _disposed) == 1)
+            return;
+        var player = CreatePlayer(paused);
+        try
+        {
+            player.Load(Settings.Path, _resumeAt);
+        }
+        catch
+        {
+            player.Dispose();
+            throw;
+        }
+        _player = player;
+        IsPaused = paused;
+    }
+
     /// <summary>Applies new settings in place: no flicker, no new window. Only changed values are sent to mpv.</summary>
     public void Apply(VideoSettings settings)
     {
         EnsureLocalFile(settings.Path);
         var old = Settings;
         Settings = settings;
+        bool newFile = !string.Equals(old.Path, settings.Path, StringComparison.OrdinalIgnoreCase);
+        if (newFile)
+            _resumeAt = null;
+        if (_player is null)
+            return; // suspended: Resume() starts from the new settings
         var before = PropertiesFor(old);
         foreach (var (name, value) in PropertiesFor(settings))
             if (!before.TryGetValue(name, out var was) || was != value)
                 _player.SetProperty(name, value);
-        if (!string.Equals(old.Path, settings.Path, StringComparison.OrdinalIgnoreCase))
+        if (newFile)
             _player.Load(settings.Path);
     }
 
@@ -125,11 +184,11 @@ public sealed class VideoWallpaper : IAsyncDisposable
 
     /// <summary>The speed mpv is actually playing at (read back from mpv).</summary>
     public double? ReadSpeed() =>
-        double.TryParse(_player.GetProperty("speed"), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;
+        double.TryParse(_player?.GetProperty("speed"), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;
 
     public void SetPaused(bool paused)
     {
-        _player.SetProperty("pause", paused ? "yes" : "no");
+        _player?.SetProperty("pause", paused ? "yes" : "no");
         IsPaused = paused;
     }
 
@@ -149,7 +208,15 @@ public sealed class VideoWallpaper : IAsyncDisposable
             return;
         // mpv's video window is a child of ours: shut mpv down while the desktop thread keeps
         // pumping messages, then destroy our window on that thread.
-        await Task.Run(_player.Dispose);
+        // The engine calls Suspend/Resume under lock(this): wait for one in flight, then take the player.
+        MpvPlayer? player;
+        lock (this)
+        {
+            player = _player;
+            _player = null;
+        }
+        if (player is not null)
+            await Task.Run(player.Dispose);
         await _thread.InvokeAsync(_window.Dispose);
     }
 

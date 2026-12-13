@@ -19,6 +19,7 @@ internal sealed class PocOptions
     public bool FullscreenCheck { get; private set; }
     public string LogLevel { get; private set; } = "warn";
     public double? DurationSeconds { get; private set; }
+    public Dictionary<string, string> MpvOptions { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public static void PrintUsage() => Console.WriteLine(
         """
@@ -36,6 +37,7 @@ internal sealed class PocOptions
           --volume <0-100>              default 50
           --log fatal|error|warn|info|v mpv log level (default warn)
           --duration <seconds>          quit automatically (for scripted tests)
+          --mpv <name>=<value>          extra mpv option, repeatable (for experiments)
 
         Debug switches (for when the video doesn't show up):
           --diag                        also print the window tree before/after attaching
@@ -75,6 +77,15 @@ internal sealed class PocOptions
                     case "--volume": options.Volume = Math.Clamp(int.Parse(Next(), CultureInfo.InvariantCulture), 0, 100); break;
                     case "--log": options.LogLevel = Next(); break;
                     case "--duration": options.DurationSeconds = double.Parse(Next(), CultureInfo.InvariantCulture); break;
+                    case "--mpv":
+                    {
+                        var kv = Next();
+                        int eq = kv.IndexOf('=');
+                        if (eq <= 0)
+                            throw new ArgumentException("--mpv needs name=value");
+                        options.MpvOptions[kv[..eq]] = kv[(eq + 1)..];
+                        break;
+                    }
                     case "--fit":
                         options.Fit = Next().ToLowerInvariant();
                         if (options.Fit is not ("fill" or "fit" or "stretch"))

@@ -6,6 +6,9 @@
     <Project Path="src/ZWallpaper.Mpv/ZWallpaper.Mpv.csproj" />
     <Project Path="src/ZWallpaper.Players/ZWallpaper.Players.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ZWallpaper.Tests/ZWallpaper.Tests.csproj" />
+  </Folder>
   <Folder Name="/poc/">
     <Project Path="poc/ZWallpaper.Poc/ZWallpaper.Poc.csproj" />
   </Folder>

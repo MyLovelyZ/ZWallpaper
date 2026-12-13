@@ -14,7 +14,7 @@ namespace ZWallpaper.App;
 
 public partial class App : Application
 {
-    private const string InstanceName = "ZWallpaper";
+    internal const string InstanceName = "ZWallpaper";
 
     private SingleInstance? _instance;
     private WallpaperEngine? _engine;
@@ -22,6 +22,10 @@ public partial class App : Application
     private MainWindow? _window;
     private TrayIcon? _tray;
     private DispatcherTimer? _displayChangeTimer;
+    private DispatcherTimer? _trimTimer;
+    private PowerWatcher? _power;
+    private Updater? _updater;
+    private DispatcherTimer? _updateTimer;
     private bool _exiting;
 
     protected override async void OnStartup(StartupEventArgs e)
@@ -65,7 +69,6 @@ public partial class App : Application
 
     private async Task StartAsync(StartupEventArgs e)
     {
-
         // Draw this settings UI on the CPU. On some GPU/driver setups (seen on an Intel + NVIDIA
         // laptop) WPF's GPU path leaves every window blank white. A settings window gains nothing
         // from the GPU, and the wallpapers themselves are rendered by mpv on the GPU regardless.
@@ -75,19 +78,51 @@ public partial class App : Application
         ThemeMode = ThemeMode.System;
 
         var store = new SettingsStore();
+        var settings = store.Load();
         _engine = new WallpaperEngine();
-        _vm = new MainViewModel(_engine, store, store.Load(), Dispatcher);
+        _updater = new Updater();
+        _vm = new MainViewModel(_engine, store, settings, Dispatcher, _updater, () => RestartToUpdateAsync());
         RelayCommand.ErrorHandler = ex => _vm.ShowError(ex.Message);
 
-        _window = new MainWindow { DataContext = _vm };
-        _window.Closing += OnWindowClosing;
+        // Screen off, on battery, Energy Saver: the engine pauses according to the user's options.
+        try
+        {
+            _power = new PowerWatcher();
+            ApplyPowerState();
+            _power.Changed += ApplyPowerState;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Can't watch the power state (screen off, battery)", ex);
+        }
 
-        _tray = new TrayIcon(
-            open: ShowMainWindow,
-            togglePause: _vm.TogglePause,
-            stopAll: () => _vm.StopAllCommand.Execute(null),
-            exit: () => _ = ExitAsync(),
-            isPaused: () => _vm.IsPaused);
+        // Give memory back once things are quiet: after startup, and after the window closes.
+        _trimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _trimTimer.Tick += (_, _) =>
+        {
+            _trimTimer.Stop();
+            if (_window is null && !_exiting)
+                ProcessMemory.Trim();
+        };
+
+        _tray = new TrayIcon(open: ShowMainWindow, menu: BuildTrayMenu);
+        _updater.UpdateReady += version => Dispatcher.BeginInvoke(() =>
+            _tray?.ShowBalloon($"ZWallpaper {version} is ready",
+                "Click here to restart and update now, or it installs the next time ZWallpaper starts.",
+                onClick: () => _ = RestartToUpdateAsync()));
+
+        // Updates: a first look shortly after startup, then twice a day (if the user allows it).
+        _updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        _updateTimer.Tick += async (_, _) =>
+        {
+            _updateTimer.Interval = TimeSpan.FromHours(12);
+            if (settings.CheckForUpdates && _updater.IsInstalled && _updater.ReadyVersion is null)
+            {
+                try { await _updater.CheckAndDownloadAsync(); }
+                catch (Exception ex) { Log.Error("Automatic update check failed", ex); }
+            }
+        };
+        _updateTimer.Start();
 
         _instance!.ShowRequested += () => Dispatcher.BeginInvoke(ShowMainWindow);
 
@@ -113,12 +148,80 @@ public partial class App : Application
             Log.Error("Restoring wallpapers failed", ex);
             _vm.ShowError($"Couldn't restore your wallpapers: {ex.Message}");
         }
+
+        // Started in the tray: drop the pages only startup needed, once the videos are running.
+        if (_window is null)
+            ScheduleTrim(TimeSpan.FromSeconds(10));
     }
 
+    private IReadOnlyList<TrayMenuItem> BuildTrayMenu()
+    {
+        var items = new List<TrayMenuItem>
+        {
+            new("Open ZWallpaper", ShowMainWindow),
+            new(_vm?.IsPaused == true ? "Resume all" : "Pause all", () => _vm?.TogglePause()),
+            new("Stop all", () => _vm?.StopAllCommand.Execute(null)),
+            TrayMenuItem.Separator,
+        };
+        if (_updater?.ReadyVersion is { } ready)
+            items.Add(new($"Restart to update to {ready}", () => _ = RestartToUpdateAsync()));
+        else if (_updater?.IsInstalled == true)
+            items.Add(new("Check for updates", () => { ShowMainWindow(); _vm?.CheckForUpdatesCommand.Execute(null); }));
+        items.Add(TrayMenuItem.Separator);
+        items.Add(new("Exit", () => _ = ExitAsync()));
+        return items;
+    }
+
+    private void ApplyPowerState()
+    {
+        if (_power is not { } power || _engine is not { } engine)
+            return;
+        if (engine.DisplayOff != power.DisplayOff)
+            Log.Info(power.DisplayOff ? "Screen turned off" : "Screen turned on");
+        if (engine.OnBattery != power.OnBattery)
+            Log.Info(power.OnBattery ? "Running on battery" : "Plugged in");
+        if (engine.EnergySaver != power.EnergySaver)
+            Log.Info(power.EnergySaver ? "Energy Saver turned on" : "Energy Saver turned off");
+        engine.DisplayOff = power.DisplayOff;
+        engine.OnBattery = power.OnBattery;
+        engine.EnergySaver = power.EnergySaver;
+    }
+
+    /// <summary>Stops everything cleanly, lets Velopack install the downloaded version, and starts it again.</summary>
+    private async Task RestartToUpdateAsync()
+    {
+        if (_updater is null || !_updater.InstallOnExit(restart: true))
+            return;
+        await ExitAsync(installUpdate: false);
+    }
+
+    private void ScheduleTrim(TimeSpan delay)
+    {
+        if (_trimTimer is null)
+            return;
+        _trimTimer.Stop();
+        _trimTimer.Interval = delay;
+        _trimTimer.Start();
+    }
+
+    /// <summary>
+    /// The window is built when opened and thrown away when closed: a WPF window with its theme and
+    /// visual tree costs tens of MB, and the app spends almost all its time in the tray.
+    /// </summary>
     private void ShowMainWindow()
     {
-        if (_window is null || _exiting)
+        if (_exiting || _vm is null)
             return;
+        if (_window is null)
+        {
+            _window = new MainWindow { DataContext = _vm };
+            _window.Closing += OnWindowClosing;
+            _window.Closed += (_, _) =>
+            {
+                _window = null;
+                ScheduleTrim(TimeSpan.FromSeconds(3));
+            };
+        }
         _window.Show();
         if (_window.WindowState == WindowState.Minimized)
             _window.WindowState = WindowState.Normal;
@@ -129,10 +232,8 @@ public partial class App : Application
     {
         if (_exiting)
             return;
-        // Closing the window only hides it; the wallpapers keep running from the tray.
-        e.Cancel = true;
+        // The wallpapers keep running from the tray.
         _vm?.SaveNow();
-        _window?.Hide();
         _tray?.ShowHintOnce();
     }
 
@@ -154,7 +255,8 @@ public partial class App : Application
             _engine.SessionLocked = false;
     }
 
-    private async Task ExitAsync()
+    /// <param name="installUpdate">Install a downloaded update once the app has exited (no restart).</param>
+    private async Task ExitAsync(bool installUpdate = true)
     {
         if (_exiting)
             return;
@@ -163,6 +265,14 @@ public partial class App : Application
 
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
+        _power?.Dispose();
+        _trimTimer?.Stop();
+        _updateTimer?.Stop();
+        if (installUpdate)
+        {
+            try { _updater?.InstallOnExit(restart: false); }
+            catch (Exception ex) { Log.Error("Couldn't schedule the update", ex); }
+        }
         _vm?.SaveNow();
         _tray?.Dispose();
         _window?.Close();

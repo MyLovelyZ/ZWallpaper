@@ -16,9 +16,12 @@ Windows 11 or 10, 64-bit. Uninstall from Windows Settings > Apps.
 ## Features
 - A different looping video on each display, decoded on the GPU
 - Fill / Fit / Stretch, optional sound and volume, playback speed 0.25× to 2×
-- Pauses by itself while a game or app is fullscreen or maximized on that display, and while the PC is locked
+- Pauses by itself while a game or app is fullscreen or maximized on that display, while the PC is locked,
+  while the screen is off, and (optional, on by default) on battery or with Energy Saver on. Hidden for over a minute (game, lock, screen off), the video is unloaded
+  to free its memory and picks up where it left off when you can see it again
 - Renders on the graphics card that drives each display (saves battery on laptops with two GPUs)
 - System tray, Start with Windows, remembers your wallpapers
+- Updates itself from GitHub Releases (can be switched off)
 
 Coming next: images, music, a wallpaper library. See [todo.md](todo.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -29,7 +32,10 @@ Coming next: images, music, a wallpaper library. See [todo.md](todo.md) and [doc
 4. Click **Apply**. **Use on all displays** copies the video to every monitor (sound stays on this one only).
 
 Closing the window keeps wallpapers running in the tray; right-click the tray icon to pause, stop or exit.
-Settings live in `%AppData%\ZWallpaper\settings.json`, logs in `%AppData%\ZWallpaper\logs\`.
+Settings live in `%AppData%\ZWallpaper\settings.json`, logs in `%AppData%\ZWallpaper\logs\`
+(**Open log folder** in the window; attach `zwallpaper.log` to bug reports).
+New versions download in the background; the tray menu then offers **Restart to update**, or the
+update installs the next time ZWallpaper starts.
 Running wallpapers come back when the app starts again (and at sign-in with **Start with Windows**).
 
 ## For developers
@@ -39,6 +45,13 @@ Running wallpapers come back when the app starts again (and at sign-in with **St
 dotnet run --project src/ZWallpaper.App
 ```
 or start `src/ZWallpaper.App/bin/Debug/net10.0-windows/ZWallpaper.exe`.
+
+### Tests
+```
+dotnet test
+```
+Engine tests (start/stop, monitors coming and going, Explorer restarts, pause rules, unloading) run
+against a fake desktop: no mpv or monitors needed. `tools/publish.ps1` runs them before every build.
 
 ### Prerequisites (to build)
 - .NET 10 SDK: `winget install Microsoft.DotNet.SDK.10`
@@ -59,7 +72,8 @@ Output in `dist\releases\`:
 The build includes the .NET runtime, so users don't need to install anything.
 The installer is made with [Velopack](https://velopack.io); its `vpk` tool comes in with
 `dotnet tool restore` (the script does that). Builds aren't code-signed yet, so Windows
-SmartScreen shows a warning when the installer is downloaded. What's left before a public
+SmartScreen shows a warning when the installer is downloaded. The installer is ~116 MB: libmpv
+(49 MB compressed) and the .NET runtime (~65 MB). What's left before a public
 release is in [todo.md](todo.md).
 
 ### Publish a release on GitHub
