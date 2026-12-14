@@ -10,7 +10,7 @@ A Windows-only live wallpaper app: images, music, and hardware-decoded looping v
 | UI (Phase 5) | WPF + WPF-UI (Fluent), CommunityToolkit.Mvvm, H.NotifyIcon.Wpf |
 | Win32 interop | Hand-written P/Invoke in `ZWallpaper.Desktop/Native` (CsWin32 is an option later) |
 | Video / audio | libmpv (`libmpv-2.dll`), embedded with `--wid`, `hwdec=auto-safe` |
-| Static images | `IDesktopWallpaper` COM API, per monitor |
+| Static images | WIC (WPF imaging) decode + compose once, painted with GDI into the same wallpaper window as video |
 | Web / shader wallpapers | WebView2 (Phase 8) |
 | Settings | System.Text.Json → `%AppData%\ZWallpaper\settings.json` |
 | Logging | Serilog |
@@ -24,7 +24,9 @@ src/
   ZWallpaper.Desktop/   Win32: DesktopHost (WorkerW), MonitorManager, WallpaperWindow, diagnostics
   ZWallpaper.Mpv/       libmpv binding + MpvPlayer
   ZWallpaper.Core/      models, JSON settings, file log. No Win32 code
-  ZWallpaper.Players/   VideoWallpaper (window + mpv) and WallpaperEngine (desired-state reconciler)
+  ZWallpaper.Players/   VideoWallpaper (window + mpv), ImageWallpaper (window + GDI bitmap),
+                        MusicPlayer (sound-only mpv), PlaylistRun,
+                        WallpaperEngine (desired-state reconciler, layouts)
   ZWallpaper.App/       WPF UI (built-in Fluent theme) + tray icon
 poc/
   ZWallpaper.Poc/       Phase 0 console app
@@ -51,7 +53,7 @@ Recommended order: 0 → 1 → 3 → 4 → 2 → 5 → 6 → 7.
       to match; re-run on display changes; re-attaches after explorer.exe restarts
 - [x] Wallpaper windows live on their own `DesktopThread`, away from the UI thread
 - [x] WPF window: display map mirroring the real layout, Browse / drag & drop, Fit, sound + volume
-      (applied live), Apply / Stop / Use on all displays, Pause all / Stop all, live status
+      (applied live), Apply / Stop, Pause all / Stop all, live status
       (resolution, codec, fps, GPU vs CPU decoding)
 - [x] Settings in `%AppData%\ZWallpaper\settings.json`, keyed by stable monitor IDs; running
       wallpapers restored at startup
@@ -60,12 +62,23 @@ Recommended order: 0 → 1 → 3 → 4 → 2 → 5 → 6 → 7.
 - [ ] Not yet verified by hand: explorer.exe restart recovery, monitor hot-plug, sign-in autostart
 
 ### Phase 2: Images and music
-- Static images via `IDesktopWallpaper` (fill / fit / stretch / center / tile), per monitor
-- Audio-only mpv instance: playlist, volume, shuffle; alongside an image or a muted video
+- [x] Static images (fill / fit / stretch / center / tile), drawn into our own wallpaper window rather than
+      `IDesktopWallpaper`, so they work in every layout and switch to and from video without touching
+      the Windows wallpaper. Decoded once at screen size (EXIF rotation applied), then only a GDI bitmap
+      is kept (4 bytes a pixel: ~15 MB for a 1440p display); never paused or unloaded, and no window scanning while only
+      pictures are on screen
+- [x] Music: one sound-only mpv instance (no window, no video decoding) playing mpv's own playlist of the
+      songs and folders, looped, with volume and shuffle applied live. Pauses with Pause all, on lock, with the
+      screen off and while an app is fullscreen anywhere; not for maximized windows, battery or Energy Saver
+- [x] Wallpaper playlists: files and folders (re-read each round, natural sort), every 10 s … 24 h or as each
+      video ends (mpv `keep-open` + `eof-reached`), shuffle without repeats inside a round, Next, broken files
+      skipped. A playlist only moves on while you can see it; its place is saved and resumed after a restart
 - Replace `SPI_SETDESKWALLPAPER` refresh with `IDesktopWallpaper` (safe with slideshow and Spotlight)
 
 ### Phase 3: Multi-monitor and resolution changes
-- One surface window per monitor, or one spanning all of them
+- [x] Layouts: one window per monitor (different or the same wallpaper on each), or one window spanning
+      the bounding box of all monitors (rendered on the main display's GPU; paused only when every
+      display is covered)
 - React to `WM_DISPLAYCHANGE`, `WM_DPICHANGED`, monitor hot-plug: re-enumerate and re-place windows
 - Per-monitor wallpaper assignment
 
@@ -86,7 +99,11 @@ Recommended order: 0 → 1 → 3 → 4 → 2 → 5 → 6 → 7.
 
 ### Phase 5: Library and UI
 - Library grid with thumbnails (mpv `screenshot-to-file`)
-- Playlists and slideshow timer, friendly monitor names (DisplayConfig API)
+- [x] Playlists and slideshow timer (done in Phase 2)
+- [x] Friendly monitor names (DisplayConfig API: the EDID name with its maker spelled out, "Built-in display" for
+      a laptop's own screen) and the fastest refresh rate at the current resolution
+- [x] Previews in the displays map: a picture shrunk, or one frame of a video grabbed by mpv (`vo=image`), placed
+      with the wallpaper's own fit math, across the tiles when spanned; only while the window is open
 
 ### Phase 6: Reliability
 - Explorer restart: hidden top-level window listens for `RegisterWindowMessage("TaskbarCreated")`, then `DesktopHost.Locate` again and re-attach

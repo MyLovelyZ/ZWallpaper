@@ -11,9 +11,11 @@ internal sealed class FakeHost : IWallpaperHost
     public List<MonitorInfo> Monitors { get; } = [];
     public List<FullscreenWindow> Covering { get; } = [];
     public List<FakeWallpaper> Started { get; } = [];
+    public List<FakeMusic> Music { get; } = [];
     public bool ShellReady { get; set; } = true;
     public int StoppedNotifications { get; private set; }
     public int DesktopResets { get; private set; }
+    public int CoveringQueries { get; private set; }
 
     /// <summary>Make the next starts throw this.</summary>
     public Exception? StartError { get; set; }
@@ -24,12 +26,15 @@ internal sealed class FakeHost : IWallpaperHost
 
     public IReadOnlyList<MonitorInfo> GetMonitors() => Monitors.ToList();
 
-    public IReadOnlyList<FullscreenWindow> FindCovering(IReadOnlyCollection<ScreenRect> areas, bool includeMaximized) =>
-        Covering.Where(w => includeMaximized || !w.IsMaximized).ToList();
+    public IReadOnlyList<FullscreenWindow> FindCovering(IReadOnlyCollection<ScreenRect> areas, bool includeMaximized)
+    {
+        CoveringQueries++;
+        return Covering.Where(w => includeMaximized || !w.IsMaximized).ToList();
+    }
 
     public bool IsShellReady() => ShellReady;
 
-    public Task<IWallpaper> StartAsync(MonitorInfo monitor, VideoSettings settings, Action<IWallpaper> beforeLoad)
+    public Task<IWallpaper> StartAsync(MonitorInfo monitor, WallpaperSettings settings, Action<IWallpaper> beforeLoad)
     {
         if (StartError is { } error)
             throw error;
@@ -47,6 +52,15 @@ internal sealed class FakeHost : IWallpaperHost
 
     public void ResetDesktop() => DesktopResets++;
 
+    public IMusicPlayer StartMusic(IReadOnlyList<string> files, int start, MusicSettings settings, bool paused,
+        Action<IMusicPlayer> beforeLoad)
+    {
+        var music = new FakeMusic(files, start, settings, paused);
+        beforeLoad(music);
+        Music.Add(music);
+        return music;
+    }
+
     public void Dispose() { }
 
     /// <summary>A window covering all of <paramref name="monitor"/> (fullscreen), or maximized on it.</summary>
@@ -55,12 +69,13 @@ internal sealed class FakeHost : IWallpaperHost
 }
 
 /// <summary>Records what the engine asks of a wallpaper.</summary>
-internal sealed class FakeWallpaper(string monitorId, ScreenRect bounds, VideoSettings settings) : IWallpaper
+internal sealed class FakeWallpaper(string monitorId, ScreenRect bounds, WallpaperSettings settings) : IWallpaper
 {
     public string MonitorId { get; } = monitorId;
     public ScreenRect Bounds { get; private set; } = bounds;
-    public VideoSettings Settings { get; private set; } = settings;
-    public MpvVideoInfo? Info { get; private set; }
+    public WallpaperSettings Settings { get; private set; } = settings;
+    public string? Summary { get; private set; }
+    public bool IsStatic { get; } = settings.IsImage;
     public bool IsPaused { get; private set; }
     public bool IsSuspended { get; private set; }
     public string? AutoPauseReason { get; set; }
@@ -72,25 +87,29 @@ internal sealed class FakeWallpaper(string monitorId, ScreenRect bounds, VideoSe
     public int Resumes { get; private set; }
     public bool? ResumedPaused { get; private set; }
     public bool FailResume { get; set; }
-    public List<VideoSettings> Applied { get; } = [];
+    public List<WallpaperSettings> Applied { get; } = [];
 
     public event Action<IWallpaper>? Started;
     public event Action<IWallpaper, string>? Failed;
     public event Action<IWallpaper>? Lost;
+    public event Action<IWallpaper>? Ended;
 
-    /// <summary>mpv put the first frame on screen.</summary>
+    /// <summary>The first frame (or the image) is on screen.</summary>
     public void RaiseStarted()
     {
-        Info = new MpvVideoInfo(1920, 1080, "h264", 30, "d3d11va", "gpu-next");
+        Summary = IsStatic ? "1920×1080 · JPG" : new MpvVideoInfo(1920, 1080, "h264", 30, "d3d11va", "gpu-next").Summary;
         Started?.Invoke(this);
     }
 
     public void RaiseFailed(string error) => Failed?.Invoke(this, error);
 
+    /// <summary>A video that doesn't loop played to its end.</summary>
+    public void RaiseEnded() => Ended?.Invoke(this);
+
     /// <summary>Our window was destroyed by explorer restarting.</summary>
     public void RaiseLost() => Lost?.Invoke(this);
 
-    public void Apply(VideoSettings settings)
+    public void Apply(WallpaperSettings settings)
     {
         Settings = settings;
         Applied.Add(settings);
@@ -129,4 +148,37 @@ internal sealed class FakeWallpaper(string monitorId, ScreenRect bounds, VideoSe
         Disposed = true;
         return ValueTask.CompletedTask;
     }
+}
+
+/// <summary>Background music that records what the engine asks of it.</summary>
+internal sealed class FakeMusic(IReadOnlyList<string> files, int start, MusicSettings settings, bool paused) : IMusicPlayer
+{
+    public MusicSettings Settings { get; private set; } = settings;
+    public IReadOnlyList<string> Files { get; } = files;
+    public int Start { get; } = start;
+    public string? NowPlaying { get; private set; }
+    public int Number { get; private set; }
+    public bool IsPaused { get; private set; } = paused;
+    public string? AutoPauseReason { get; set; }
+    public bool Disposed { get; private set; }
+    public int Skips { get; private set; }
+
+    public event Action<IMusicPlayer>? TrackChanged;
+    public event Action<IMusicPlayer, string>? Failed;
+
+    /// <summary>mpv opened the song at <paramref name="index"/> (in <see cref="Files"/>).</summary>
+    public void RaiseTrack(int index)
+    {
+        NowPlaying = Files[index];
+        Number = index + 1;
+        TrackChanged?.Invoke(this);
+    }
+
+    public void RaiseFailed(string error) => Failed?.Invoke(this, error);
+
+    public void SetVolume(int volume) => Settings = Settings with { Volume = volume };
+    public void SetPaused(bool paused) => IsPaused = paused;
+    public void SetShuffle(bool shuffle) => Settings = Settings with { Shuffle = shuffle };
+    public void Next() => Skips++;
+    public void Dispose() => Disposed = true;
 }

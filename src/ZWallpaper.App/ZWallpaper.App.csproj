@@ -8,7 +8,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>ZWallpaper.App</RootNamespace>
     <AssemblyName>ZWallpaper</AssemblyName>
-    <Version>0.1.0-alpha.2</Version>
+    <Version>0.2.0-alpha.1</Version>
     <!-- libmpv-2.dll is 64-bit. -->
     <PlatformTarget>x64</PlatformTarget>
     <!-- Per-Monitor DPI v2 + Windows 10 compatibility (needed for layered child windows). -->
@@ -21,7 +21,7 @@
     <!-- Release packaging settings live in Properties/PublishProfiles/win-x64.pubxml (tools/publish.ps1). -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <Product>ZWallpaper</Product>
-    <Description>Live video wallpapers for Windows</Description>
+    <Description>Video and picture wallpapers for Windows</Description>
     <!-- Lighter at rest: no background GC thread. Collections here are tiny, so pauses are unnoticeable. -->
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>

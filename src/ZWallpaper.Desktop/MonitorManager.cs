@@ -30,7 +30,7 @@ public sealed record MonitorInfo(
 /// Reads the current monitor layout. Values are physical pixels as long as the host
 /// process is Per-Monitor DPI Aware v2 (declared in the app manifest).
 /// </summary>
-public static class MonitorManager
+public static partial class MonitorManager
 {
     /// <summary>All monitors, primary first, then left-to-right.</summary>
     public static IReadOnlyList<MonitorInfo> GetMonitors()

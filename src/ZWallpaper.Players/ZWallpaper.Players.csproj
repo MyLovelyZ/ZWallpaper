@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Wallpaper players (video for now) and the engine that runs them per monitor. -->
+  <!-- Wallpaper players (videos with mpv, images with WPF imaging + GDI) and the engine that runs them. -->
   <PropertyGroup>
     <RootNamespace>ZWallpaper.Players</RootNamespace>
+    <!-- Image decoding and drawing (WIC through WPF). No XAML here. -->
+    <UseWPF>true</UseWPF>
   </PropertyGroup>
 
   <ItemGroup>

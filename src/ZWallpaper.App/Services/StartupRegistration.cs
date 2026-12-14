@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using ZWallpaper.Core;
 
 namespace ZWallpaper.App.Services;
 
@@ -6,7 +7,7 @@ namespace ZWallpaper.App.Services;
 public static class StartupRegistration
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string ValueName = "ZWallpaper";
+    private static readonly string ValueName = AppInfo.IsDevBuild ? "ZWallpaper (dev)" : "ZWallpaper";
 
     private static string Command => $"\"{Environment.ProcessPath}\" --minimized";
 

@@ -1,3 +1,4 @@
+using System.IO;
 using System.Globalization;
 using ZWallpaper.Core;
 using ZWallpaper.Desktop;
@@ -6,7 +7,7 @@ using ZWallpaper.Mpv;
 namespace ZWallpaper.Players;
 
 /// <summary>
-/// A looping video on one monitor: a <see cref="WallpaperWindow"/> plus an <see cref="MpvPlayer"/>.
+/// A looping video on one monitor (or across all of them): a <see cref="WallpaperWindow"/> plus an <see cref="MpvPlayer"/>.
 /// While nobody can see it for a long time, the player can be unloaded (<see cref="Suspend"/>) to give
 /// its memory back, and loaded again later at the same spot (<see cref="Resume"/>); the window stays.
 /// </summary>
@@ -23,8 +24,10 @@ internal sealed class VideoWallpaper : IWallpaper
 
     public string MonitorId { get; }
     public ScreenRect Bounds { get; private set; }
-    public VideoSettings Settings { get; private set; }
+    public WallpaperSettings Settings { get; private set; }
     public MpvVideoInfo? Info { get; private set; }
+    public string? Summary => Info?.Summary;
+    public bool IsStatic => false;
 
     /// <summary>Whether mpv is currently paused (for any reason).</summary>
     public bool IsPaused { get; private set; }
@@ -42,8 +45,11 @@ internal sealed class VideoWallpaper : IWallpaper
     /// <summary>The window was destroyed by someone else, typically because explorer.exe restarted.</summary>
     public event Action<IWallpaper>? Lost;
 
+    /// <summary>Not looping (<see cref="WallpaperSettings.Loop"/>), the video reached its end and holds the last frame.</summary>
+    public event Action<IWallpaper>? Ended;
+
     private VideoWallpaper(DesktopThread thread, WallpaperWindow window, string? gpu, Action<string>? log,
-        string monitorId, ScreenRect bounds, VideoSettings settings)
+        string monitorId, ScreenRect bounds, WallpaperSettings settings)
     {
         _thread = thread;
         _window = window;
@@ -58,7 +64,7 @@ internal sealed class VideoWallpaper : IWallpaper
     /// <param name="gpu">GPU to decode and render on (DXGI adapter description), or null for the system default.
     /// Use the one driving the monitor: see <see cref="GpuAdapters.AdapterFor"/>.</param>
     public static async Task<VideoWallpaper> StartAsync(DesktopThread thread, DesktopHost host, string monitorId,
-        ScreenRect bounds, VideoSettings settings, Action<string>? log = null, Action<IWallpaper>? beforeLoad = null,
+        ScreenRect bounds, WallpaperSettings settings, Action<string>? log = null, Action<IWallpaper>? beforeLoad = null,
         string? gpu = null)
     {
         EnsureLocalFile(settings.Path);
@@ -106,6 +112,7 @@ internal sealed class VideoWallpaper : IWallpaper
         var player = new MpvPlayer(_window.Handle, options, _log);
         player.PlaybackStarted += info => { Info = info; Started?.Invoke(this); };
         player.PlaybackFailed += error => Failed?.Invoke(this, error);
+        player.EndReached += () => { if (!Settings.Loop) Ended?.Invoke(this); };
         return player;
     }
 
@@ -144,7 +151,7 @@ internal sealed class VideoWallpaper : IWallpaper
     }
 
     /// <summary>Applies new settings in place: no flicker, no new window. Only changed values are sent to mpv.</summary>
-    public void Apply(VideoSettings settings)
+    public void Apply(WallpaperSettings settings)
     {
         EnsureLocalFile(settings.Path);
         var old = Settings;
@@ -159,18 +166,24 @@ internal sealed class VideoWallpaper : IWallpaper
             if (!before.TryGetValue(name, out var was) || was != value)
                 _player.SetProperty(name, value);
         if (newFile)
+        {
             _player.Load(settings.Path);
+            _player.SetProperty("pause", IsPaused ? "yes" : "no"); // the next file of a playlist plays (or not) like the last one
+        }
     }
 
     /// <summary>
     /// mpv treats anything with "://" (or a playlist) as something to open, including network URLs.
     /// Wallpapers are local files only.
     /// </summary>
-    private static void EnsureLocalFile(string path)
+    internal static void EnsureLocalFile(string path)
     {
-        if (!Path.IsPathFullyQualified(path) || path.Contains("://", StringComparison.Ordinal))
+        if (!IsLocalFile(path))
             throw new ArgumentException($"Not a local file path: {path}", nameof(path));
     }
+
+    internal static bool IsLocalFile(string path) =>
+        Path.IsPathFullyQualified(path) && !path.Contains("://", StringComparison.Ordinal);
 
     /// <summary>
     /// Raises <see cref="Lost"/> if our window is gone without us closing it. Backstop for the
@@ -227,13 +240,17 @@ internal sealed class VideoWallpaper : IWallpaper
     }
 
     /// <summary>mpv properties for these settings. Valid both as startup options and at runtime.</summary>
-    private static Dictionary<string, string> PropertiesFor(VideoSettings s)
+    private static Dictionary<string, string> PropertiesFor(WallpaperSettings s)
     {
+        // Tiling is for images; a tiled video would be a mess, so it gets Fill.
+        var fit = s.Fit == FitMode.Tile ? FitMode.Fill : s.Fit;
         var p = new Dictionary<string, string>
         {
-            // Fill = crop to cover, Fit = letterbox, Stretch = ignore aspect ratio.
-            ["panscan"] = s.Fit == FitMode.Fill ? "1.0" : "0.0",
-            ["keepaspect"] = s.Fit == FitMode.Stretch ? "no" : "yes",
+            // Fill = crop to cover, Fit = letterbox, Stretch = ignore aspect ratio, Center = original size.
+            ["panscan"] = fit == FitMode.Fill ? "1.0" : "0.0",
+            ["keepaspect"] = fit == FitMode.Stretch ? "no" : "yes",
+            ["video-unscaled"] = fit == FitMode.Center ? "yes" : "no",
+            ["loop-file"] = s.Loop ? "inf" : "no",
             // Audio keeps its natural pitch at other speeds (mpv's audio-pitch-correction is on by default).
             ["speed"] = Math.Clamp(s.Speed, 0.1, 10.0).ToString("0.###", CultureInfo.InvariantCulture),
         };

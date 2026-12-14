@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
+using ZWallpaper.Core;
 
 namespace ZWallpaper.App.Services;
 
@@ -78,7 +79,7 @@ public sealed class TrayIcon : IDisposable
         var data = NewData(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP);
         data.uCallbackMessage = CallbackMessage;
         data.hIcon = _icon;
-        data.szTip = "ZWallpaper";
+        data.szTip = AppInfo.Name;
         if (!Shell_NotifyIconW(NIM_ADD, ref data))
             return; // no taskbar yet (explorer starting): TaskbarCreated will add it
         data.uVersion = NOTIFYICON_VERSION_4;

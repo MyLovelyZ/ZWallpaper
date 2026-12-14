@@ -25,6 +25,11 @@ public sealed class MpvPlayer : IDisposable
         ["gpu-api"] = "d3d11",
         ["hwdec"] = "auto-safe",          // DXVA2/D3D11VA hardware decoding when available
         ["loop-file"] = "inf",            // seamless loop
+        // When not looping (a playlist moving on as each video ends): hold the last frame at the end
+        // instead of closing the file, so there's no black frame before the next one. Without pausing,
+        // so the next file plays straight away.
+        ["keep-open"] = "yes",
+        ["keep-open-pause"] = "no",
         ["idle"] = "yes",                 // keep the instance alive if a file fails to load
         ["stop-screensaver"] = "no",      // a wallpaper must not keep the PC awake
         ["osc"] = "no",
@@ -49,6 +54,7 @@ public sealed class MpvPlayer : IDisposable
         ["audio-file-auto"] = "no",
         ["cover-art-auto"] = "no",
         ["load-unsafe-playlists"] = "no",
+        ["resume-playback"] = "no",       // ignore "watch later" files from the user's own mpv
     };
 
     private readonly object _gate = new();
@@ -64,6 +70,19 @@ public sealed class MpvPlayer : IDisposable
     /// <summary>A file could not be played. Raised on mpv's event thread.</summary>
     public event Action<string>? PlaybackFailed;
 
+    /// <summary>A file was opened: its path (as given to <see cref="Load"/>) and its 0-based place in mpv's
+    /// playlist. Raised on mpv's event thread.</summary>
+    public event Action<MpvFileStarted>? FileStarted;
+
+    /// <summary>
+    /// Playback reached the end of a file that doesn't loop, and holds its last frame (keep-open).
+    /// Raised on mpv's event thread.
+    /// </summary>
+    public event Action? EndReached;
+
+    /// <summary>A file was closed, for whatever reason (finished, stopped, replaced or failed). Raised on mpv's event thread.</summary>
+    public event Action? FileEnded;
+
     /// <summary>libmpv client API version as "major.minor".</summary>
     public static string ClientApiVersion
     {
@@ -74,7 +93,8 @@ public sealed class MpvPlayer : IDisposable
         }
     }
 
-    /// <param name="hostWindow">Window mpv draws into. Must exist for the player's whole lifetime.</param>
+    /// <param name="hostWindow">Window mpv draws into, or <see cref="IntPtr.Zero"/> for sound only (then pass
+    /// <c>vid=no</c>). A window must exist for the player's whole lifetime.</param>
     /// <param name="options">Options applied on top of <see cref="WallpaperDefaults"/>.</param>
     /// <param name="log">Receives mpv log lines and playback events (called on a background thread).</param>
     /// <param name="logLevel">mpv log level: fatal, error, warn, info, v, debug.</param>
@@ -88,7 +108,8 @@ public sealed class MpvPlayer : IDisposable
 
         try
         {
-            Check(LibMpv.mpv_set_option_string(_ctx, "wid", hostWindow.ToInt64().ToString(CultureInfo.InvariantCulture)), "set wid");
+            if (hostWindow != IntPtr.Zero)
+                Check(LibMpv.mpv_set_option_string(_ctx, "wid", hostWindow.ToInt64().ToString(CultureInfo.InvariantCulture)), "set wid");
 
             var merged = new Dictionary<string, string>(WallpaperDefaults, StringComparer.OrdinalIgnoreCase);
             if (options is not null)
@@ -105,6 +126,7 @@ public sealed class MpvPlayer : IDisposable
             // Before initialize, so problems during startup (GPU, decoder setup) are logged too.
             LibMpv.mpv_request_log_messages(_ctx, logLevel);
             Check(LibMpv.mpv_initialize(_ctx), "mpv_initialize");
+            Check(LibMpv.mpv_observe_property(_ctx, 0, "eof-reached", MpvFormat.Flag), "observe eof-reached");
         }
         catch
         {
@@ -216,9 +238,27 @@ public sealed class MpvPlayer : IDisposable
                 }
 
                 case MpvEventId.FileLoaded:
+                {
                     _reportedVideoInfo = false;
-                    Report("[mpv] file loaded");
+                    var path = GetPropertyUnlocked("path");
+                    int index = int.TryParse(GetPropertyUnlocked("playlist-pos"), CultureInfo.InvariantCulture, out var i) ? i : -1;
+                    Report($"[mpv] file loaded: {path}");
+                    Raise(FileStarted, new MpvFileStarted(path, index));
                     break;
+                }
+
+                case MpvEventId.PropertyChange:
+                {
+                    var name = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(data, MpvEventLayout.PropertyName));
+                    var format = (MpvFormat)Marshal.ReadInt32(data, MpvEventLayout.PropertyFormat);
+                    var value = Marshal.ReadIntPtr(data, MpvEventLayout.PropertyData);
+                    if (name == "eof-reached" && format == MpvFormat.Flag && value != IntPtr.Zero && Marshal.ReadInt32(value) != 0)
+                    {
+                        Report("[mpv] reached the end");
+                        Raise(EndReached);
+                    }
+                    break;
+                }
 
                 case MpvEventId.PlaybackRestart:
                     // Fires on every loop iteration too, so only report once per file.
@@ -242,6 +282,7 @@ public sealed class MpvPlayer : IDisposable
                         Report($"[mpv] playback failed: {message}");
                         Raise(PlaybackFailed, message);
                     }
+                    Raise(FileEnded);
                     break;
                 }
             }
@@ -252,6 +293,12 @@ public sealed class MpvPlayer : IDisposable
     private void Raise<T>(Action<T>? handler, T arg)
     {
         try { handler?.Invoke(arg); }
+        catch (Exception ex) { Report($"[mpv] event handler failed: {ex}"); }
+    }
+
+    private void Raise(Action? handler)
+    {
+        try { handler?.Invoke(); }
         catch (Exception ex) { Report($"[mpv] event handler failed: {ex}"); }
     }
 
@@ -285,6 +332,9 @@ public sealed class MpvPlayer : IDisposable
             throw new MpvException(rc, $"{what} failed: {LibMpv.ErrorString(rc)}");
     }
 }
+
+/// <summary>A file was opened: its path and its 0-based place in mpv's playlist (-1 if unknown).</summary>
+public readonly record struct MpvFileStarted(string? Path, int PlaylistIndex);
 
 /// <summary>What mpv is actually doing with the current file.</summary>
 public sealed record MpvVideoInfo(int Width, int Height, string? Codec, double Fps, string? HwDec, string? VideoOutput)

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using ZWallpaper.Core;
+using ZWallpaper.Desktop;
 using ZWallpaper.Players;
 
 namespace ZWallpaper.Tests;
@@ -7,7 +8,7 @@ namespace ZWallpaper.Tests;
 public sealed class WallpaperEngineTests : IAsyncLifetime
 {
     private static readonly DateTime T0 = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
-    private static readonly VideoSettings Video = new(@"C:\Videos\sea.mp4");
+    private static readonly WallpaperSettings Video = new(@"C:\Videos\sea.mp4");
 
     private readonly FakeHost _host = new();
     private readonly WallpaperEngine _engine;
@@ -490,6 +491,232 @@ public sealed class WallpaperEngineTests : IAsyncLifetime
         _engine.CheckNow(T0.AddSeconds(5));
 
         Assert.True(Running("A").IsSuspended);
+    }
+
+    // ---- Layouts: the same on every display, or one across all ------------------------------------------
+
+    private static readonly WallpaperSettings Picture = new(@"C:\Pictures\beach.jpg");
+    private const string Span = WallpaperEngine.SpanId;
+
+    [Fact]
+    public async Task Span_runs_one_wallpaper_over_the_area_of_all_monitors()
+    {
+        await _engine.SetLayoutAsync(WallpaperLayout.Span, Video);
+
+        var wp = Assert.Single(_host.Started);
+        Assert.Equal(Span, wp.MonitorId);
+        Assert.Equal(new ScreenRect(0, 0, 3840, 1080), wp.Bounds);
+        Assert.True(_engine.IsActive(Span));
+    }
+
+    [Fact]
+    public async Task Span_replaces_per_display_wallpapers_and_they_come_back_after()
+    {
+        await _engine.SetAsync("A", Video);
+        await _engine.SetAsync("B", Picture);
+        var (a, b) = (Running("A"), Running("B"));
+
+        await _engine.SetLayoutAsync(WallpaperLayout.Span, Video);
+        Assert.True(a.Disposed);
+        Assert.True(b.Disposed);
+        Assert.Equal(WallpaperStatus.Stopped, LastStatus("A").Status);
+        var span = Running(Span);
+
+        await _engine.SetLayoutAsync(WallpaperLayout.PerDisplay, null);
+        Assert.True(span.Disposed);
+        Assert.Equal(WallpaperStatus.Stopped, LastStatus(Span).Status);
+        Assert.Equal(Video, Running("A").Settings);
+        Assert.Equal(Picture, Running("B").Settings);
+    }
+
+    [Fact]
+    public async Task Per_display_choices_wait_while_another_layout_is_on()
+    {
+        await _engine.SetLayoutAsync(WallpaperLayout.Span, Video);
+
+        await _engine.SetAsync("A", Picture);
+
+        Assert.Single(_host.Started);
+        Assert.False(_engine.IsActive("A"));
+    }
+
+    [Fact]
+    public async Task Duplicate_shows_the_same_wallpaper_on_every_monitor_including_new_ones()
+    {
+        await _engine.SetLayoutAsync(WallpaperLayout.Duplicate, Video);
+        Assert.Equal(["A", "B"], _host.Started.Select(w => w.MonitorId).Order());
+
+        _host.Monitors.Add(FakeHost.Monitor("C", left: 3840));
+        await _engine.ReconcileAsync();
+        Assert.Equal(Video, Running("C").Settings);
+
+        var a = Running("A");
+        _host.Monitors.RemoveAt(0);
+        await _engine.ReconcileAsync();
+        Assert.True(a.Disposed);
+    }
+
+    [Fact]
+    public async Task Leaving_duplicate_reuses_the_running_players()
+    {
+        var forest = Video with { Path = @"C:\Videos\forest.mp4" };
+        await _engine.SetLayoutAsync(WallpaperLayout.Duplicate, Video);
+        await _engine.SetAsync("A", forest); // display A's own wallpaper, for later
+        var (a, b) = (Running("A"), Running("B"));
+
+        await _engine.SetLayoutAsync(WallpaperLayout.PerDisplay, null);
+
+        Assert.False(a.Disposed); // new file loaded in place: no flicker
+        Assert.Equal(forest, a.Settings);
+        Assert.True(b.Disposed); // display B has nothing of its own
+    }
+
+    [Fact]
+    public async Task Span_grows_when_a_monitor_is_plugged_in()
+    {
+        await _engine.SetLayoutAsync(WallpaperLayout.Span, Video);
+
+        _host.Monitors.Add(FakeHost.Monitor("C", left: 3840, height: 1440));
+        await _engine.ReconcileAsync();
+
+        var wp = Assert.Single(_host.Started);
+        Assert.Equal(new ScreenRect(0, 0, 5760, 1440), wp.Bounds);
+    }
+
+    [Fact]
+    public async Task Span_keeps_playing_until_every_display_is_covered()
+    {
+        await _engine.SetLayoutAsync(WallpaperLayout.Span, Video);
+        var wp = Running(Span);
+
+        _host.Covering.Add(FakeHost.WindowOn(_host.Monitors[0], name: "Game"));
+        _engine.CheckNow(T0);
+        Assert.False(wp.IsPaused); // display B still shows it
+
+        _host.Covering.Add(FakeHost.WindowOn(_host.Monitors[1], maximized: true, name: "Editor"));
+        _engine.CheckNow(T0.AddSeconds(1));
+        Assert.Equal((WallpaperStatus.Paused, "Game and Editor cover every display"), LastStatus(Span));
+
+        _engine.CheckNow(T0.AddHours(1));
+        Assert.Equal(0, wp.Suspends); // partly hidden by a maximized window: never unloaded
+    }
+
+    [Fact]
+    public async Task Span_unloads_when_fullscreen_apps_hide_all_of_it()
+    {
+        await _engine.SetLayoutAsync(WallpaperLayout.Span, Video);
+        _host.Covering.Add(FakeHost.WindowOn(_host.Monitors[0], name: "Game"));
+        _host.Covering.Add(FakeHost.WindowOn(_host.Monitors[1], name: "Game"));
+
+        _engine.CheckNow(T0);
+        _engine.CheckNow(T0.AddMinutes(2));
+
+        Assert.True(Running(Span).IsSuspended);
+        Assert.Equal((WallpaperStatus.Paused, "Game covers every display"), LastStatus(Span));
+    }
+
+    [Fact]
+    public async Task Shared_live_changes_reach_every_copy_and_per_display_ones_wait()
+    {
+        await _engine.SetLayoutAsync(WallpaperLayout.Duplicate, Video);
+        var slow = Video with { Speed = 0.5 };
+
+        _engine.UpdateSharedLive(slow);
+        _engine.UpdateLive("A", Video with { Speed = 2 }); // display A's own: not shown in this layout
+
+        Assert.All(_host.Started, w => Assert.Equal(slow, w.Settings));
+    }
+
+    [Fact]
+    public async Task Duplicate_plays_sound_on_the_main_display_only()
+    {
+        var loud = Video with { Audio = true };
+        await _engine.SetLayoutAsync(WallpaperLayout.Duplicate, loud);
+        Assert.True(Running("A").Settings.Audio); // A is the main display
+        Assert.False(Running("B").Settings.Audio);
+
+        _engine.UpdateSharedLive(loud with { Volume = 80 });
+        Assert.Equal(80, Running("A").Settings.Volume);
+        Assert.False(Running("B").Settings.Audio);
+    }
+
+    [Fact]
+    public async Task Stop_all_also_stops_the_shared_wallpaper()
+    {
+        await _engine.SetLayoutAsync(WallpaperLayout.Span, Video);
+
+        await _engine.StopAllAsync();
+
+        Assert.All(_host.Started, w => Assert.True(w.Disposed));
+        Assert.Equal(WallpaperStatus.Stopped, LastStatus(Span).Status);
+    }
+
+    [Fact]
+    public async Task Explorer_restart_reattaches_the_spanned_wallpaper()
+    {
+        await _engine.SetLayoutAsync(WallpaperLayout.Span, Picture);
+
+        Running(Span).RaiseLost();
+        await WaitUntil(() => _host.Started.Count == 2);
+
+        Assert.True(_engine.IsActive(Span));
+    }
+
+    // ---- Images -------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Images_are_never_paused_or_unloaded()
+    {
+        await _engine.SetAsync("A", Picture);
+        var wp = Running("A");
+        wp.RaiseStarted();
+
+        _engine.SetPaused(true);
+        _engine.OnBattery = true;
+        _host.Covering.Add(FakeHost.WindowOn(_host.Monitors[0]));
+        _engine.CheckNow(T0);
+        _engine.SessionLocked = true;
+        _engine.CheckNow(T0.AddHours(1));
+
+        Assert.False(wp.IsPaused);
+        Assert.Equal(0, wp.Suspends);
+        Assert.Equal((WallpaperStatus.Playing, "1920×1080 · JPG"), LastStatus("A"));
+    }
+
+    [Fact]
+    public async Task Only_images_on_screen_means_no_window_scanning()
+    {
+        await _engine.SetAsync("A", Picture);
+        await _engine.SetAsync("B", Picture);
+        _engine.CheckNow(T0);
+        Assert.Equal(0, _host.CoveringQueries);
+
+        await _engine.SetAsync("B", Video);
+        _engine.CheckNow(T0.AddSeconds(1));
+        Assert.Equal(1, _host.CoveringQueries);
+    }
+
+    [Fact]
+    public async Task Switching_between_video_and_image_starts_a_new_wallpaper()
+    {
+        await _engine.SetAsync("A", Video);
+        var video = Running("A");
+
+        await _engine.SetAsync("A", Picture);
+
+        Assert.True(video.Disposed);
+        Assert.True(Running("A").IsStatic);
+        Assert.Equal(2, _host.Started.Count);
+    }
+
+    [Fact]
+    public async Task Image_errors_talk_about_images()
+    {
+        await _engine.SetAsync("A", Picture);
+
+        Running("A").RaiseFailed("damaged file");
+
+        Assert.Equal((WallpaperStatus.Error, "Can't show this image (damaged file)"), LastStatus("A"));
     }
 
     // ---- Helpers ------------------------------------------------------------------------------------

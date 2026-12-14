@@ -1,6 +1,6 @@
 # ZWallpaper
 
-Live video wallpapers for Windows: a looping video behind your desktop icons, on every display.
+Live video and picture wallpapers for Windows: a looping video or a picture behind your desktop icons, on every display.
 Free and open source under the [GNU GPL v3](LICENSE) (or later).
 
 > **Alpha:** it works, but hasn't been tested on many PCs yet. Problems? Open an issue and attach
@@ -14,22 +14,39 @@ Free and open source under the [GNU GPL v3](LICENSE) (or later).
 Windows 11 or 10, 64-bit. Uninstall from Windows Settings > Apps.
 
 ## Features
-- A different looping video on each display, decoded on the GPU
-- Fill / Fit / Stretch, optional sound and volume, playback speed 0.25× to 2×
+- Videos (decoded on the GPU) and pictures (JPG, PNG, BMP, WebP, TIFF, HEIC/AVIF with the Windows extensions)
+- Three layouts: a different wallpaper on each display, the same one on all of them, or one video or
+  picture stretched across all displays as if they were one big screen
+- Fill / Fit / Stretch / Center (and Tile for pictures); for videos also sound, volume, and speed 0.25× to 2×
+- Playlists: several videos and pictures (or whole folders) taking turns every 10 seconds to every 24 hours,
+  or as each video ends; in order or shuffled, and they carry on where they were after a restart
+- Background music: your own songs or folders of them (MP3, M4A, FLAC, WAV, OGG, Opus…), one after another
+  and round again, in order or shuffled. A song always plays to its end before the next. Pauses with the
+  wallpapers, on lock, with the screen off and while something is fullscreen (not for maximized windows)
 - Pauses by itself while a game or app is fullscreen or maximized on that display, while the PC is locked,
   while the screen is off, and (optional, on by default) on battery or with Energy Saver on. Hidden for over a minute (game, lock, screen off), the video is unloaded
   to free its memory and picks up where it left off when you can see it again
+- A map of your displays with their names ("Lenovo L27q-30"), resolution and refresh rate (and the fastest
+  one they can do), each showing a preview of its wallpaper the way it sits on the screen
 - Renders on the graphics card that drives each display (saves battery on laptops with two GPUs)
 - System tray, Start with Windows, remembers your wallpapers
 - Updates itself from GitHub Releases (can be switched off)
 
-Coming next: images, music, a wallpaper library. See [todo.md](todo.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
+Coming next: a wallpaper library. See [todo.md](todo.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## How to use
-1. Click a display in the **Displays** map (it mirrors your real monitor layout).
-2. **Browse…** for a video, or drop a video file anywhere on the window.
-3. Pick **Fit** (Fill / Fit / Stretch) and optionally **Play sound** + volume. These apply live.
-4. Click **Apply**. **Use on all displays** copies the video to every monitor (sound stays on this one only).
+1. With more than one display, pick a layout above the **Displays** map: **Different on each display**,
+   **Same on all displays**, or **One across all displays**. For a different wallpaper on each, click a
+   display in the map (it mirrors your real monitor layout).
+2. **Browse…** for a video or picture, or drop one anywhere on the window. For a playlist, pick several,
+   or use **Add files…** / **Add folder…** (a folder's new files join in later); ↑ ↓ set the order.
+   Then choose **Change** (every 10 seconds … every 24 hours, or when each video ends), **Shuffle**,
+   and **Next** to skip ahead. Timing and shuffle apply live; a changed list applies on **Apply**.
+3. Pick **Fit**. Across all displays, **Fill** crops the picture to cover them and **Stretch** squeezes it to fit.
+   For videos, optionally **Play sound** + volume and speed. These apply live.
+4. Click **Apply**. With the same video on every display, only the main display plays sound.
+5. For music, add songs or a folder in the **Music** card (or drop them on the window) and click **Play**.
+   **Next song** skips ahead; volume and shuffle apply live. Use it with a picture or a muted video.
 
 Closing the window keeps wallpapers running in the tray; right-click the tray icon to pause, stop or exit.
 Settings live in `%AppData%\ZWallpaper\settings.json`, logs in `%AppData%\ZWallpaper\logs\`
@@ -46,12 +63,18 @@ dotnet run --project src/ZWallpaper.App
 ```
 or start `src/ZWallpaper.App/bin/Debug/net10.0-windows/ZWallpaper.exe`.
 
+A Debug build runs as **ZWallpaper (dev)**, separate from an installed copy: its own settings and logs
+in `%AppData%\ZWallpaper.Dev`, its own tray icon and its own Start with Windows entry. So you can try
+the latest code without touching your installed version or its settings. Both can run at once, but
+their wallpapers would sit on top of each other: exit the installed one from its tray menu while
+testing, then start it again from the Start menu (it brings its wallpapers back).
+
 ### Tests
 ```
 dotnet test
 ```
-Engine tests (start/stop, monitors coming and going, Explorer restarts, pause rules, unloading) run
-against a fake desktop: no mpv or monitors needed. `tools/publish.ps1` runs them before every build.
+Engine tests (start/stop, monitors coming and going, Explorer restarts, pause rules, unloading,
+playlists, music) run against a fake desktop: no mpv or monitors needed. `tools/publish.ps1` runs them before every build.
 
 ### Prerequisites (to build)
 - .NET 10 SDK: `winget install Microsoft.DotNet.SDK.10`

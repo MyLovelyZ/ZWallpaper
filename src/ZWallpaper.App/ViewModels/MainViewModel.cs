@@ -13,9 +13,6 @@ namespace ZWallpaper.App.ViewModels;
 
 public sealed class MainViewModel : ObservableObject
 {
-    private static readonly string[] VideoExtensions =
-        [".mp4", ".webm", ".mkv", ".mov", ".avi", ".wmv", ".m4v", ".gif", ".mpg", ".mpeg", ".ts", ".flv"];
-
     private readonly WallpaperEngine _engine;
     private readonly SettingsStore _store;
     private readonly AppSettings _settings;
@@ -23,8 +20,12 @@ public sealed class MainViewModel : ObservableObject
     private readonly DispatcherTimer _saveTimer;
     private readonly Updater _updater;
     private readonly Func<Task> _restartToUpdate;
+    private readonly IFileDialogs _dialogs;
+    private readonly Previews _previews = new();
 
     private MonitorViewModel? _selected;
+    private ScreenRect _virtualScreen;
+    private bool _previewsShown;
     private double _layoutWidth, _layoutHeight;
     private bool _isPaused;
     private string? _message;
@@ -32,9 +33,11 @@ public sealed class MainViewModel : ObservableObject
     private bool _checkingForUpdates;
 
     /// <param name="restartToUpdate">Shuts the app down so the downloaded update installs, then restarts it.</param>
+    /// <param name="dialogs">File and folder pickers; null: Windows' own.</param>
     public MainViewModel(WallpaperEngine engine, SettingsStore store, AppSettings settings, Dispatcher dispatcher,
-        Updater updater, Func<Task> restartToUpdate)
+        Updater updater, Func<Task> restartToUpdate, IFileDialogs? dialogs = null)
     {
+        _dialogs = dialogs ?? new FileDialogs(settings);
         _engine = engine;
         _store = store;
         _settings = settings;
@@ -52,17 +55,59 @@ public sealed class MainViewModel : ObservableObject
         _saveTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromMilliseconds(600) };
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); SaveNow(); };
 
+        AllDisplays = new AllDisplaysViewModel(settings.AllDisplays, _dialogs) { Layout = settings.Layout };
+        AllDisplays.SettingChanged += (_, _) => { ScheduleSave(); CommandManager.InvalidateRequerySuggested(); RefreshPreviews(); };
+        AllDisplays.LiveSettingChanged += (_, _) => OnSharedLiveSettingChanged();
+        AllDisplays.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(WallpaperViewModel.TileStatus))
+                foreach (var m in Monitors)
+                    m.RefreshTile();
+        };
+
         _engine.StatusChanged += (id, status, detail) =>
             _dispatcher.BeginInvoke(() =>
             {
-                Monitors.FirstOrDefault(m => m.Id == id)?.SetStatus(status, detail);
+                if (id == WallpaperEngine.SpanId)
+                {
+                    if (Layout == WallpaperLayout.Span)
+                        AllDisplays.SetStatus(status, detail);
+                }
+                else
+                {
+                    Monitors.FirstOrDefault(m => m.Id == id)?.SetStatus(status, detail);
+                }
+                RefreshSharedStatus();
+                RefreshPreviews();
                 CommandManager.InvalidateRequerySuggested();
             });
 
-        BrowseCommand = new RelayCommand(Browse, () => SelectedMonitor is not null);
-        ApplyCommand = new RelayCommand(ApplyAsync, () => SelectedMonitor?.HasVideo == true);
-        StopCommand = new RelayCommand(StopAsync, () => SelectedMonitor?.IsRunning == true || SelectedMonitor?.Status == WallpaperStatus.Error);
-        ApplyToAllCommand = new RelayCommand(ApplyToAllAsync, () => SelectedMonitor?.HasVideo == true && Monitors.Count > 1);
+        _engine.PlaylistMoved += (id, position) =>
+            _dispatcher.BeginInvoke(() =>
+            {
+                // Remember where it is, so it carries on from there after a restart.
+                var saved = id == WallpaperEngine.SharedId ? _settings.AllDisplays : _settings.Monitors.GetValueOrDefault(id);
+                if (saved is not null)
+                {
+                    saved.NowShowing = position.File;
+                    saved.ShownSince = position.ShownSinceUtc;
+                    ScheduleSave();
+                }
+                WallpaperViewModel? vm = id == WallpaperEngine.SharedId ? AllDisplays : Monitors.FirstOrDefault(m => m.Id == id);
+                vm?.SetNowShowing(position);
+                if (vm is AllDisplaysViewModel)
+                    foreach (var m in Monitors)
+                        m.RefreshTile();
+                RefreshSharedStatus();
+                RefreshPreviews();
+            });
+
+        Music = new MusicViewModel(engine, settings.Music, _dialogs, ScheduleSave);
+        _engine.MusicChanged += state => _dispatcher.BeginInvoke(() => Music.SetState(state));
+
+        NextCommand = new RelayCommand(NextInPlaylist, () => Current is { IsRunningPlaylist: true });
+        ApplyCommand = new RelayCommand(ApplyAsync, () => Current?.HasFile == true);
+        StopCommand = new RelayCommand(StopAsync, () => Current?.IsRunning == true || Current?.Status == WallpaperStatus.Error);
         TogglePauseCommand = new RelayCommand(TogglePause);
         StopAllCommand = new RelayCommand(StopAllAsync);
         DismissMessageCommand = new RelayCommand(() => Message = null);
@@ -76,6 +121,12 @@ public sealed class MainViewModel : ObservableObject
     // ---- Bindable state --------------------------------------------------------------------
     public ObservableCollection<MonitorViewModel> Monitors { get; } = [];
 
+    /// <summary>The wallpaper of the "same on all" and "one across all" layouts.</summary>
+    public AllDisplaysViewModel AllDisplays { get; }
+
+    /// <summary>Background music.</summary>
+    public MusicViewModel Music { get; }
+
     public MonitorViewModel? SelectedMonitor
     {
         get => _selected;
@@ -84,15 +135,35 @@ public sealed class MainViewModel : ObservableObject
             // The ListBox briefly sets null while the monitor list is rebuilt; ignore that.
             if (value is null && Monitors.Count > 0)
                 return;
-            if (SetProperty(ref _selected, value))
-                CommandManager.InvalidateRequerySuggested();
+            if (!SetProperty(ref _selected, value))
+                return;
+            OnPropertyChanged(nameof(Current));
+            CommandManager.InvalidateRequerySuggested();
         }
     }
 
-    public IReadOnlyList<FitMode> FitModes { get; } = Enum.GetValues<FitMode>();
+    /// <summary>What the settings panel shows and the buttons act on: the selected display, or all of them.</summary>
+    public WallpaperViewModel? Current => Layout == WallpaperLayout.PerDisplay ? SelectedMonitor : AllDisplays;
 
     public double LayoutWidth { get => _layoutWidth; private set => SetProperty(ref _layoutWidth, value); }
     public double LayoutHeight { get => _layoutHeight; private set => SetProperty(ref _layoutHeight, value); }
+
+    // ---- Layout: different on each display, the same on all, or one across all ------------------
+    public WallpaperLayout Layout => _settings.Layout;
+
+    public bool IsPerDisplay { get => Layout == WallpaperLayout.PerDisplay; set { if (value) _ = SwitchLayoutAsync(WallpaperLayout.PerDisplay); } }
+    public bool IsDuplicate { get => Layout == WallpaperLayout.Duplicate; set { if (value) _ = SwitchLayoutAsync(WallpaperLayout.Duplicate); } }
+    public bool IsSpan { get => Layout == WallpaperLayout.Span; set { if (value) _ = SwitchLayoutAsync(WallpaperLayout.Span); } }
+
+    /// <summary>Only worth showing with several displays (or to get back from a shared layout).</summary>
+    public bool ShowLayoutChoice => Monitors.Count > 1 || Layout != WallpaperLayout.PerDisplay;
+
+    public string LayoutHint => Layout switch
+    {
+        WallpaperLayout.Duplicate => "Every display shows the wallpaper below",
+        WallpaperLayout.Span => "The wallpaper below stretches across all displays",
+        _ => "Click a display to set it up",
+    };
 
     public bool IsPaused
     {
@@ -179,7 +250,7 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    public string VersionText => $"Version {AppInfo.Version}";
+    public string VersionText => AppInfo.IsDevBuild ? $"Version {AppInfo.Version} · dev build" : $"Version {AppInfo.Version}";
 
     /// <summary>Result of the last update check ("Up to date", "Version 0.2.0 is ready"…), or null.</summary>
     public string? UpdateText { get => _updateText; private set => SetProperty(ref _updateText, value); }
@@ -197,10 +268,9 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    public RelayCommand BrowseCommand { get; }
+    public RelayCommand NextCommand { get; }
     public RelayCommand ApplyCommand { get; }
     public RelayCommand StopCommand { get; }
-    public RelayCommand ApplyToAllCommand { get; }
     public RelayCommand TogglePauseCommand { get; }
     public RelayCommand StopAllCommand { get; }
     public RelayCommand DismissMessageCommand { get; }
@@ -216,38 +286,43 @@ public sealed class MainViewModel : ObservableObject
     {
         var selectedId = _selected?.Id;
         var existing = Monitors.ToDictionary(m => m.Id);
+        var monitors = MonitorManager.GetMonitors();
+        var details = MonitorManager.GetDetails(monitors);
 
         Monitors.Clear();
-        foreach (var info in MonitorManager.GetMonitors())
+        foreach (var info in monitors)
         {
             if (existing.TryGetValue(info.Id, out var vm))
             {
-                Monitors.Add(vm.Update(info));
+                Monitors.Add(vm.Update(info, details.GetValueOrDefault(info.Id)));
                 continue;
             }
-            vm = new MonitorViewModel(info, _settings.For(info.Id));
-            vm.SettingChanged += (_, _) => { ScheduleSave(); CommandManager.InvalidateRequerySuggested(); };
+            vm = new MonitorViewModel(info, details.GetValueOrDefault(info.Id), _settings.For(info.Id), _dialogs);
+            vm.SettingChanged += (_, _) => { ScheduleSave(); CommandManager.InvalidateRequerySuggested(); RefreshPreviews(); };
             vm.LiveSettingChanged += (s, _) => OnLiveSettingChanged((MonitorViewModel)s!);
+            vm.ShowShared(Layout == WallpaperLayout.PerDisplay ? null : AllDisplays, Layout == WallpaperLayout.Span);
             Monitors.Add(vm);
         }
 
-        LayoutMonitors(MonitorManager.GetVirtualScreen());
+        _virtualScreen = MonitorManager.GetVirtualScreen();
+        AllDisplays.SetArea(_virtualScreen);
+        LayoutMonitors(_virtualScreen);
         _selected = null;
         SelectedMonitor = Monitors.FirstOrDefault(m => m.Id == selectedId) ?? Monitors.FirstOrDefault();
+        OnPropertyChanged(nameof(ShowLayoutChoice));
+        RefreshPreviews();
     }
 
     /// <summary>Scales the real monitor arrangement down into the "Displays" map.</summary>
     private void LayoutMonitors(ScreenRect virtualScreen)
     {
-        const double maxWidth = 640, maxHeight = 170, gap = 6;
+        const double maxWidth = 640, maxHeight = 200, gap = 6;
         double scale = Math.Min(maxWidth / virtualScreen.Width, maxHeight / virtualScreen.Height);
         foreach (var m in Monitors)
         {
             var b = m.Info.Bounds;
-            m.X = (b.Left - virtualScreen.Left) * scale + gap / 2;
-            m.Y = (b.Top - virtualScreen.Top) * scale + gap / 2;
-            m.W = Math.Max(0, b.Width * scale - gap);
-            m.H = Math.Max(0, b.Height * scale - gap);
+            m.Place((b.Left - virtualScreen.Left) * scale + gap / 2, (b.Top - virtualScreen.Top) * scale + gap / 2,
+                Math.Max(0, b.Width * scale - gap), Math.Max(0, b.Height * scale - gap), scale, virtualScreen);
         }
         LayoutWidth = virtualScreen.Width * scale;
         LayoutHeight = virtualScreen.Height * scale;
@@ -257,7 +332,44 @@ public sealed class MainViewModel : ObservableObject
     {
         Log.Info("Display settings changed");
         RefreshMonitors();
-        await _engine.ReconcileAsync();
+        await _engine.ReconcileAsync(); // spanned and duplicated wallpapers follow the new monitors
+    }
+
+    // ---- Previews in the displays map -------------------------------------------------------------
+    /// <summary>
+    /// The window is open: the tiles show what each display shows. Only then, since a video's preview
+    /// costs a frame decode, and a playlist can move on every few seconds.
+    /// </summary>
+    public bool PreviewsShown
+    {
+        get => _previewsShown;
+        set
+        {
+            if (_previewsShown == value)
+                return;
+            _previewsShown = value;
+            if (value)
+                RefreshPreviews();
+            else
+            {
+                foreach (var m in Monitors)
+                    m.ClearPreview();
+                _previews.Clear();
+            }
+        }
+    }
+
+    private void RefreshPreviews()
+    {
+        if (!_previewsShown)
+            return;
+        foreach (var m in Monitors)
+        {
+            WallpaperViewModel shown = Layout == WallpaperLayout.PerDisplay ? m : AllDisplays;
+            var area = Layout == WallpaperLayout.Span ? _virtualScreen : m.Info.Bounds;
+            bool running = Layout == WallpaperLayout.Span ? AllDisplays.IsRunning : m.IsRunning;
+            _ = m.ShowPreviewAsync(_previews, shown.PreviewPath, shown.Fit, area, dim: !running);
+        }
     }
 
     // ---- Startup ------------------------------------------------------------------------------
@@ -268,124 +380,218 @@ public sealed class MainViewModel : ObservableObject
         for (int i = 0; i < 30 && !DesktopHost.IsShellReady(); i++)
             await Task.Delay(1000);
 
+        // Playlists carry on with the file they were showing.
+        foreach (var (id, saved) in _settings.Monitors.Append(new(WallpaperEngine.SharedId, _settings.AllDisplays)))
+            if (saved.Items is { Count: > 0 } && saved.NowShowing is { } file && saved.ShownSince is { } since)
+                _engine.ResumePlaylist(id, file, since);
+
+        // The layout first, so per-display wallpapers don't start only to be replaced.
+        var shared = _settings.AllDisplays;
+        await _engine.SetLayoutAsync(Layout, shared.Active ? Startable(AllDisplays, shared.ToWallpaperSettings()) : null);
+
         foreach (var (id, saved) in _settings.Monitors)
         {
-            if (!saved.Active || saved.VideoPath is null)
+            if (!saved.Active || saved.ToWallpaperSettings() is not { } settings)
                 continue;
-            if (!File.Exists(saved.VideoPath))
-            {
-                Monitors.FirstOrDefault(m => m.Id == id)?.SetStatus(WallpaperStatus.Error, $"File not found: {saved.VideoPath}");
+            var vm = Monitors.FirstOrDefault(m => m.Id == id);
+            if (Startable(Layout == WallpaperLayout.PerDisplay ? vm : null, settings) is null)
                 continue;
-            }
             // Monitors that aren't connected right now start automatically when they are.
-            await _engine.SetAsync(id, new VideoSettings(saved.VideoPath, saved.Fit, saved.Audio, saved.Volume, saved.Speed));
+            await _engine.SetAsync(id, settings);
         }
+
+        await Music.RestoreAsync();
+    }
+
+    /// <summary>
+    /// The settings if the file (or for a playlist, any of its files and folders) is still there;
+    /// otherwise null, and <paramref name="vm"/> says so.
+    /// </summary>
+    private static WallpaperSettings? Startable(WallpaperViewModel? vm, WallpaperSettings? settings)
+    {
+        if (settings is null)
+            return null;
+        if (settings.Playlist is { } playlist)
+        {
+            if (playlist.Items.Any(p => File.Exists(p) || Directory.Exists(p)))
+                return settings;
+            vm?.SetStatus(WallpaperStatus.Error, "None of the playlist's files and folders exist anymore");
+            return null;
+        }
+        if (File.Exists(settings.Path))
+            return settings;
+        vm?.SetStatus(WallpaperStatus.Error, $"File not found: {settings.Path}");
+        return null;
     }
 
     // ---- Commands -------------------------------------------------------------------------------
-    private void Browse()
+    /// <summary>
+    /// Files dropped on the window: videos and pictures become the wallpaper being edited, songs the
+    /// music. A dropped folder goes to whichever it has more of.
+    /// </summary>
+    public void DropFiles(IReadOnlyList<string> paths)
     {
-        var m = SelectedMonitor;
-        if (m is null)
-            return;
-
-        var dialog = new OpenFileDialog
+        var media = new List<string>();
+        var songs = new List<string>();
+        var other = new List<string>();
+        foreach (var path in paths)
         {
-            Title = $"Choose a video for display {m.Number}",
-            Filter = "Videos|" + string.Join(";", VideoExtensions.Select(e => "*" + e)) + "|All files|*.*",
-            InitialDirectory = m.VideoPath is not null ? Path.GetDirectoryName(m.VideoPath) : _settings.LastFolder,
-        };
-        if (dialog.ShowDialog() != true)
-            return;
-
-        SetVideo(m, dialog.FileName);
-    }
-
-    /// <summary>Called when a file is dropped on the window.</summary>
-    public void SetVideoForSelected(string path)
-    {
-        if (SelectedMonitor is not { } m)
-            return;
-        if (!VideoExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
-        {
-            Message = $"\"{Path.GetFileName(path)}\" doesn't look like a video. Supported: {string.Join(" ", VideoExtensions)}";
-            return;
+            if (Directory.Exists(path))
+                (IsMusicFolder(path) ? songs : media).Add(path);
+            else if (MediaFiles.IsAudio(path))
+                songs.Add(path);
+            else if (MediaFiles.IsSupported(path))
+                media.Add(path);
+            else
+                other.Add(path);
         }
-        SetVideo(m, path);
+
+        if (media.Count > 0 && Current is { } wp)
+            wp.Files.Set(media);
+        if (songs.Count > 0)
+            Music.Songs.Set(songs);
+        Message = other.Count == 0 ? null
+            : $"\"{Path.GetFileName(other[0])}\" isn't a video, picture or song. Videos: {string.Join(" ", MediaFiles.VideoExtensions)}. " +
+              $"Pictures: {string.Join(" ", MediaFiles.ImageExtensions)}. Music: {string.Join(" ", MediaFiles.AudioExtensions)}";
+        ScheduleSave();
     }
 
-    private void SetVideo(MonitorViewModel m, string path)
+    private static bool IsMusicFolder(string folder)
     {
-        m.VideoPath = path;
-        _settings.LastFolder = Path.GetDirectoryName(path);
-        Message = null;
-        ScheduleSave();
+        var some = MediaFiles.Expand([folder], f => MediaFiles.IsAudio(f) || MediaFiles.IsSupported(f), max: 200);
+        return some.Count(MediaFiles.IsAudio) > some.Count(MediaFiles.IsSupported);
+    }
+
+    private void NextInPlaylist()
+    {
+        if (Current is { } wp)
+            _engine.NextInPlaylist(wp is MonitorViewModel m ? m.Id : WallpaperEngine.SharedId);
     }
 
     private async Task ApplyAsync()
     {
-        if (SelectedMonitor is { } m)
-            await StartAsync([m]);
-    }
-
-    private async Task ApplyToAllAsync()
-    {
-        if (SelectedMonitor is not { } source)
-            return;
-        foreach (var m in Monitors.Where(m => m != source))
-        {
-            m.VideoPath = source.VideoPath;
-            m.Fit = source.Fit;
-            m.Speed = source.Speed;
-            m.Audio = false; // one soundtrack is enough
-        }
-        await StartAsync(Monitors.ToList());
-    }
-
-    private async Task StartAsync(IReadOnlyList<MonitorViewModel> monitors)
-    {
         if (IsPaused)
             TogglePause();
+        if (Current is MonitorViewModel m)
+            await StartDisplayAsync(m);
+        else
+            await StartSharedAsync();
+    }
 
-        foreach (var m in monitors)
-        {
-            var settings = m.ToVideoSettings();
-            if (settings is null)
-                continue;
-            if (!File.Exists(settings.Path))
-            {
-                m.SetStatus(WallpaperStatus.Error, $"File not found: {settings.Path}");
-                continue;
-            }
+    private async Task StartDisplayAsync(MonitorViewModel m)
+    {
+        if (Startable(m, m.ToSettings()) is not { } settings)
+            return;
+        var saved = _settings.For(m.Id);
+        m.SaveTo(saved);
+        saved.Active = true;
+        SaveNow();
+        await _engine.SetAsync(m.Id, settings);
+    }
 
-            var saved = _settings.For(m.Id);
-            m.SaveTo(saved);
-            saved.Active = true;
-            SaveNow();
-
-            await _engine.SetAsync(m.Id, settings);
-        }
+    private async Task StartSharedAsync()
+    {
+        if (Startable(AllDisplays, AllDisplays.ToSettings()) is not { } settings)
+            return;
+        AllDisplays.SaveTo(_settings.AllDisplays);
+        _settings.AllDisplays.Active = true;
+        SaveNow();
+        await _engine.SetLayoutAsync(Layout, settings);
     }
 
     private async Task StopAsync()
     {
-        if (SelectedMonitor is not { } m)
+        if (Current is not { } wp)
             return;
-        _settings.For(m.Id).Active = false;
-        SaveNow();
-        await _engine.SetAsync(m.Id, null);
-        if (m.Status == WallpaperStatus.Error)
-            m.SetStatus(WallpaperStatus.Stopped, null);
+        if (wp is MonitorViewModel m)
+        {
+            _settings.For(m.Id).Active = false;
+            SaveNow();
+            await _engine.SetAsync(m.Id, null);
+        }
+        else
+        {
+            _settings.AllDisplays.Active = false;
+            SaveNow();
+            await _engine.SetLayoutAsync(Layout, null);
+        }
+        if (wp.Status == WallpaperStatus.Error)
+            wp.SetStatus(WallpaperStatus.Stopped, null);
     }
 
     private async Task StopAllAsync()
     {
         foreach (var saved in _settings.Monitors.Values)
             saved.Active = false;
+        _settings.AllDisplays.Active = false;
+        Music.MarkStopped();
         SaveNow();
         await _engine.StopAllAsync();
-        foreach (var m in Monitors.Where(m => m.Status == WallpaperStatus.Error))
-            m.SetStatus(WallpaperStatus.Stopped, null);
+        foreach (var wp in Monitors.Cast<WallpaperViewModel>().Append(AllDisplays).Where(w => w.Status == WallpaperStatus.Error))
+            wp.SetStatus(WallpaperStatus.Stopped, null);
+    }
+
+    /// <summary>
+    /// Switches the layout right away. The first time a shared layout is picked, it starts from the
+    /// selected display's wallpaper (running if that one was), so one click spreads it over every display.
+    /// </summary>
+    private async Task SwitchLayoutAsync(WallpaperLayout layout)
+    {
+        if (Layout == layout)
+            return;
+        Log.Info($"Layout: {layout}");
+        _settings.Layout = layout;
+        AllDisplays.Layout = layout;
+        AllDisplays.SetStatus(WallpaperStatus.Stopped, null); // the engine reports the new state
+
+        var shared = _settings.AllDisplays;
+        if (layout != WallpaperLayout.PerDisplay && !AllDisplays.HasFile
+            && (SelectedMonitor is { HasFile: true } ? SelectedMonitor : Monitors.FirstOrDefault(m => m.HasFile)) is { } source)
+        {
+            AllDisplays.CopyFrom(source);
+            AllDisplays.SaveTo(shared);
+            shared.Active = _settings.For(source.Id).Active;
+        }
+
+        foreach (var m in Monitors)
+            m.ShowShared(layout == WallpaperLayout.PerDisplay ? null : AllDisplays, spanned: layout == WallpaperLayout.Span);
+        OnPropertyChanged(nameof(IsPerDisplay));
+        OnPropertyChanged(nameof(IsDuplicate));
+        OnPropertyChanged(nameof(IsSpan));
+        OnPropertyChanged(nameof(Layout));
+        OnPropertyChanged(nameof(LayoutHint));
+        OnPropertyChanged(nameof(ShowLayoutChoice));
+        OnPropertyChanged(nameof(Current));
+        CommandManager.InvalidateRequerySuggested();
+        SaveNow();
+
+        RefreshPreviews();
+
+        var sharedSettings = layout != WallpaperLayout.PerDisplay && shared.Active
+            ? Startable(AllDisplays, shared.ToWallpaperSettings())
+            : null;
+        await _engine.SetLayoutAsync(layout, sharedSettings);
+        RefreshSharedStatus();
+        RefreshPreviews();
+    }
+
+    /// <summary>"Same on all": the panel's status sums up the copies running on each display.</summary>
+    private void RefreshSharedStatus()
+    {
+        if (Layout != WallpaperLayout.Duplicate)
+            return;
+        var shown = Monitors.Where(m => m.Status != WallpaperStatus.Stopped).ToList();
+        var overall =
+            shown.Count == 0 ? WallpaperStatus.Stopped
+            : shown.Any(m => m.Status == WallpaperStatus.Error) ? WallpaperStatus.Error
+            : shown.Any(m => m.Status == WallpaperStatus.Starting) ? WallpaperStatus.Starting
+            : shown.Any(m => m.Status == WallpaperStatus.Playing) ? WallpaperStatus.Playing
+            : WallpaperStatus.Paused;
+        var text = shown.Count == 0
+            ? null
+            : string.Join("\n", shown.Select(m =>
+                $"Display {m.Number}:  {WallpaperViewModel.Describe(m.Status, m.StatusDetail, AllDisplays.ShowsImage, hasFile: true)}"));
+        AllDisplays.SetPerDisplayStatus(overall, text);
     }
 
     /// <summary>The log folder in Explorer, so people can attach the log to a bug report.</summary>
@@ -434,11 +640,32 @@ public sealed class MainViewModel : ObservableObject
     // ---- Live changes & saving --------------------------------------------------------------------
     private void OnLiveSettingChanged(MonitorViewModel m)
     {
-        if (m.ToVideoSettings() is not { } settings || !_engine.IsActive(m.Id))
+        if (m.ToSettings() is not { } settings || !_engine.IsActive(m.Id))
             return;
-        // Keep the path that's actually playing; a new path only takes effect on Apply.
-        var playing = _settings.For(m.Id).VideoPath ?? settings.Path;
-        _engine.UpdateLive(m.Id, settings with { Path = playing });
+        _engine.UpdateLive(m.Id, Playing(_settings.For(m.Id), settings));
+    }
+
+    private void OnSharedLiveSettingChanged()
+    {
+        if (Layout == WallpaperLayout.PerDisplay || !_settings.AllDisplays.Active || AllDisplays.ToSettings() is not { } settings)
+            return;
+        _engine.UpdateSharedLive(Playing(_settings.AllDisplays, settings));
+    }
+
+    /// <summary>
+    /// The new fit, sound, speed and timing, for the files that are actually playing (the saved ones):
+    /// a changed file list only takes effect on Apply.
+    /// </summary>
+    private static WallpaperSettings Playing(MonitorSettings saved, WallpaperSettings edited)
+    {
+        var items = saved.GetItems();
+        if (items.Count == 0)
+            return edited;
+        var playing = edited with { Path = items[0], Playlist = null };
+        return saved.Items is { Count: > 0 }
+            ? playing with { Playlist = new Playlist(items.ToList(), edited.Playlist?.ChangeSeconds ?? saved.ChangeSeconds,
+                edited.Playlist?.Shuffle ?? saved.Shuffle) }
+            : playing;
     }
 
     private void ScheduleSave()
@@ -451,14 +678,21 @@ public sealed class MainViewModel : ObservableObject
     {
         _saveTimer.Stop();
         foreach (var m in Monitors)
-        {
-            var saved = _settings.For(m.Id);
-            // While a wallpaper runs, the saved path is the one playing, not one typed but not yet applied.
-            var playingPath = saved.Active ? saved.VideoPath : null;
-            m.SaveTo(saved);
-            if (playingPath is not null)
-                saved.VideoPath = playingPath;
-        }
+            SaveWallpaper(m, _settings.For(m.Id));
+        SaveWallpaper(AllDisplays, _settings.AllDisplays);
         _store.Save(_settings);
+    }
+
+    /// <summary>While a wallpaper runs, the saved files are the ones playing, not ones chosen but not applied yet.</summary>
+    private static void SaveWallpaper(WallpaperViewModel vm, MonitorSettings saved)
+    {
+        var playingPath = saved.Active ? saved.FilePath : null;
+        var playingItems = saved.Items;
+        vm.SaveTo(saved);
+        if (playingPath is not null)
+        {
+            saved.FilePath = playingPath;
+            saved.Items = playingItems;
+        }
     }
 }

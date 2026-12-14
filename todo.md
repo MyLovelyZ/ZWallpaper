@@ -31,12 +31,15 @@ The bigger plan is in [docs/ROADMAP.md](docs/ROADMAP.md). How to build a release
 
 ## Next features (in this order)
 1. [x] **Pause on battery / Energy Saver / screen off.** Options in the window, on by default.
-2. [ ] **Images as wallpaper**, per display: fill / fit / stretch / center / tile.
-3. [ ] **Music**: a playlist playing alongside an image or a muted video (volume, shuffle).
+2. [x] **Images as wallpaper**: fill / fit / stretch / center / tile. Plus layouts for videos and pictures:
+   different on each display, the same on all, or one across all displays (fill = cut, stretch = squeeze).
+3. [x] **Music**: your own songs or folders of them, in the background, round and round (volume, shuffle,
+   next song). A song plays to its end before the next. The video's own sound stays a separate option.
 4. [ ] **Library** of your wallpapers with thumbnails, instead of browsing for files each time.
-5. [ ] **Playlists and slideshows**: switch wallpaper every N minutes.
+5. [x] **Playlists and slideshows**: videos, pictures and folders taking turns every 10 s … 24 h or as each
+   video ends; shuffle, Next, and they resume where they were after a restart.
 6. [ ] "High quality" video option for strong GPUs (mpv's default scalers instead of `profile=fast`).
-7. [ ] Friendly monitor names ("Lenovo L27q" instead of "Display 1").
+7. [x] Friendly monitor names ("Lenovo Legion 27Q-10" under the display number), the refresh rate and the fastest one the display can do, and a preview of each display's wallpaper in the displays map.
 
 ## Ideas for later
 - [ ] Web and shader wallpapers (WebView2)

@@ -17,9 +17,13 @@ public sealed class SettingsStore
     };
 
     public static string DataDirectory { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ZWallpaper");
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                     AppInfo.IsDevBuild ? "ZWallpaper.Dev" : "ZWallpaper");
 
-    public string FilePath { get; } = Path.Combine(DataDirectory, "settings.json");
+    /// <param name="directory">Where settings.json lives; normally <see cref="DataDirectory"/> (tests use another).</param>
+    public SettingsStore(string? directory = null) => FilePath = Path.Combine(directory ?? DataDirectory, "settings.json");
+
+    public string FilePath { get; }
 
     public AppSettings Load()
     {
@@ -30,6 +34,9 @@ public sealed class SettingsStore
                 var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), JsonOptions) ?? new AppSettings();
                 // A hand-edited file can hold nulls where the app expects values.
                 settings.Monitors ??= new();
+                settings.AllDisplays ??= new();
+                settings.Music ??= new();
+                settings.Music.Items ??= [];
                 foreach (var key in settings.Monitors.Where(kv => kv.Value is null).Select(kv => kv.Key).ToList())
                     settings.Monitors.Remove(key);
                 return settings;
@@ -47,7 +54,7 @@ public sealed class SettingsStore
     {
         try
         {
-            Directory.CreateDirectory(DataDirectory);
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             // Write to a temp file first so a crash mid-write can't leave a half-written settings file.
             var tmp = FilePath + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(settings, JsonOptions));

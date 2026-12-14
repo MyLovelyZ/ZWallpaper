@@ -6,7 +6,8 @@ namespace ZWallpaper.Desktop;
 
 /// <summary>
 /// A borderless, black, non-activating, click-through window that a renderer (mpv, WebView2…)
-/// draws into. It is created as a hidden top-level popup; <see cref="DesktopHost.Attach"/>
+/// draws into, or that shows a still picture itself (<see cref="SetPicture"/>).
+/// It is created as a hidden top-level popup; <see cref="DesktopHost.Attach"/>
 /// then re-parents it into the desktop's wallpaper layer.
 /// Create, use and dispose it on the thread that runs <see cref="MessageLoop.Run"/>.
 /// </summary>
@@ -19,10 +20,65 @@ public sealed class WallpaperWindow : IDisposable
     private static readonly Dictionary<IntPtr, WallpaperWindow> s_windows = new();
     private static bool s_registered;
 
+    // A still image to draw (images). Videos leave this null: mpv draws in a child window.
+    private GdiBitmap? _picture;
+
     public IntPtr Handle { get; private set; }
 
     /// <summary>The window still exists. Safe to call from any thread.</summary>
     public bool IsAlive => Handle is var h && h != IntPtr.Zero && IsWindow(h);
+
+    /// <summary>
+    /// Shows <paramref name="picture"/>, drawn at the window's size, and frees the previous one.
+    /// The window owns it from now on. Call on the window's thread.
+    /// </summary>
+    public void SetPicture(GdiBitmap picture)
+    {
+        if (Handle == IntPtr.Zero)
+        {
+            picture.Dispose(); // already destroyed
+            return;
+        }
+        var old = _picture;
+        _picture = picture;
+        old?.Dispose();
+        InvalidateRect(Handle, IntPtr.Zero, false);
+    }
+
+    /// <summary>WM_PAINT: copies the picture to the screen.</summary>
+    private void Paint(IntPtr hWnd, GdiBitmap picture)
+    {
+        var hdc = BeginPaint(hWnd, out var ps);
+        try
+        {
+            Draw(hWnd, hdc, picture, ps.rcPaint);
+        }
+        finally
+        {
+            EndPaint(hWnd, ref ps);
+        }
+    }
+
+    /// <summary>Draws the picture on <paramref name="hdc"/>: as is, or stretched (quick and rough) while a correctly sized one is on its way.</summary>
+    private static void Draw(IntPtr hWnd, IntPtr hdc, GdiBitmap picture, RECT area)
+    {
+        GetClientRect(hWnd, out var client);
+        var memory = CreateCompatibleDC(hdc);
+        var previous = SelectObject(memory, picture.Handle);
+        int width = client.Right - client.Left, height = client.Bottom - client.Top;
+        if (width == picture.Width && height == picture.Height)
+        {
+            BitBlt(hdc, area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top, memory, area.Left, area.Top, SRCCOPY);
+        }
+        else
+        {
+            SetStretchBltMode(hdc, HALFTONE);
+            SetBrushOrgEx(hdc, 0, 0, IntPtr.Zero);
+            StretchBlt(hdc, 0, 0, width, height, memory, 0, 0, picture.Width, picture.Height, SRCCOPY);
+        }
+        SelectObject(memory, previous);
+        DeleteDC(memory);
+    }
 
     /// <summary>Raised when the window is destroyed — by us, or because its parent (explorer) went away.</summary>
     public event EventHandler? Destroyed;
@@ -96,10 +152,41 @@ public sealed class WallpaperWindow : IDisposable
             case WM_MOUSEACTIVATE:
                 return new IntPtr(MA_NOACTIVATE);
 
+            case WM_ERASEBKGND:
+                // With a picture, WM_PAINT covers every pixel: skip the black fill (no flicker).
+                if (s_windows.TryGetValue(hWnd, out var erasing) && erasing._picture is not null)
+                    return new IntPtr(1);
+                break;
+
+            case WM_PAINT:
+                if (s_windows.TryGetValue(hWnd, out var painting) && painting._picture is { } picture)
+                {
+                    try { painting.Paint(hWnd, picture); }
+                    catch { /* never let an exception escape a WndProc */ }
+                    return IntPtr.Zero;
+                }
+                break;
+
+            case WM_PRINTCLIENT:
+                // Screenshot tools (PrintWindow) ask for the picture this way.
+                if (s_windows.TryGetValue(hWnd, out var printing) && printing._picture is { } printed)
+                {
+                    try
+                    {
+                        GetClientRect(hWnd, out var all);
+                        Draw(hWnd, wParam, printed, all);
+                    }
+                    catch { /* never let an exception escape a WndProc */ }
+                    return IntPtr.Zero;
+                }
+                break;
+
             case WM_DESTROY:
                 if (s_windows.Remove(hWnd, out var window))
                 {
                     window.Handle = IntPtr.Zero;
+                    window._picture?.Dispose();
+                    window._picture = null;
                     try { window.Destroyed?.Invoke(window, EventArgs.Empty); }
                     catch { /* an exception escaping a WndProc would kill the process */ }
                 }

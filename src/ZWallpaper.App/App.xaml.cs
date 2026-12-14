@@ -14,7 +14,7 @@ namespace ZWallpaper.App;
 
 public partial class App : Application
 {
-    internal const string InstanceName = "ZWallpaper";
+    internal static readonly string InstanceName = AppInfo.IsDevBuild ? "ZWallpaper.Dev" : "ZWallpaper";
 
     private SingleInstance? _instance;
     private WallpaperEngine? _engine;
@@ -219,8 +219,10 @@ public partial class App : Application
             _window.Closed += (_, _) =>
             {
                 _window = null;
+                _vm.PreviewsShown = false; // let the thumbnails go before the trim
                 ScheduleTrim(TimeSpan.FromSeconds(3));
             };
+            _vm.PreviewsShown = true;
         }
         _window.Show();
         if (_window.WindowState == WindowState.Minimized)

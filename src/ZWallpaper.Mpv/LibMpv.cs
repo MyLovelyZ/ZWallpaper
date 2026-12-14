@@ -41,6 +41,11 @@ internal static class LibMpv
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int mpv_command(IntPtr ctx, IntPtr[] args);
 
+    /// <summary>Asks for an <see cref="MpvEventId.PropertyChange"/> event whenever the property changes.</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int mpv_observe_property(IntPtr ctx, ulong replyUserdata,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string name, MpvFormat format);
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int mpv_request_log_messages(IntPtr ctx,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string minLevel);
@@ -69,6 +74,13 @@ internal enum MpvEventId
     FileLoaded = 8,
     VideoReconfig = 17,
     PlaybackRestart = 21,
+    PropertyChange = 22,
+}
+
+internal enum MpvFormat
+{
+    None = 0,
+    Flag = 3, // int: 0 or 1
 }
 
 internal static class MpvEventLayout
@@ -78,6 +90,11 @@ internal static class MpvEventLayout
 
     // struct mpv_event_end_file { int reason; int error; ... }
     public const int EndFileReasonError = 4;
+
+    // struct mpv_event_property { const char* name; mpv_format format; void* data; } (64-bit layout)
+    public const int PropertyName = 0;
+    public const int PropertyFormat = 8;
+    public const int PropertyData = 16;
 }
 
 public sealed class MpvException(int code, string message) : Exception(message)
