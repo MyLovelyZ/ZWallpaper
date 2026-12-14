@@ -487,7 +487,7 @@ public sealed class WallpaperEngine : IAsyncDisposable
             ? !_runs.ContainsKey(playlistId)
             : _runs.TryGetValue(playlistId, out var run) && UpdateRun(run, p);
 
-    /// <summary>The user pressed Apply: a playlist whose files all failed may try them again.</summary>
+    /// <summary>The user picked files or clicked Start: a playlist whose files all failed may try them again.</summary>
     private void GiveAnotherChance(string playlistId)
     {
         if (_runs.TryGetValue(playlistId, out var run))
@@ -808,7 +808,7 @@ public sealed class WallpaperEngine : IAsyncDisposable
         if (!_disposed && IsWanted(lost.MonitorId) && !_active.ContainsKey(lost.MonitorId))
         {
             Log.Info($"Gave up re-attaching on {lost.MonitorId}");
-            Raise(lost.MonitorId, WallpaperStatus.Error, "Couldn't reattach to the desktop. Press Apply to try again.");
+            Raise(lost.MonitorId, WallpaperStatus.Error, "Couldn't reattach to the desktop. Click Start to try again.");
         }
     }
 

@@ -35,22 +35,28 @@ Windows 11 or 10, 64-bit. Uninstall from Windows Settings > Apps.
 Coming next: a wallpaper library. See [todo.md](todo.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## How to use
-1. With more than one display, pick a layout above the **Displays** map: **Different on each display**,
-   **Same on all displays**, or **One across all displays**. For a different wallpaper on each, click a
-   display in the map (it mirrors your real monitor layout).
-2. **Browse…** for a video or picture, or drop one anywhere on the window. For a playlist, pick several,
-   or use **Add files…** / **Add folder…** (a folder's new files join in later); ↑ ↓ set the order.
-   Then choose **Change** (every 10 seconds … every 24 hours, or when each video ends), **Shuffle**,
-   and **Next** to skip ahead. Timing and shuffle apply live; a changed list applies on **Apply**.
+The window has three tabs: **Wallpaper**, **Music** and **Settings**. Everything you change takes effect
+right away; there is no Apply button.
+
+1. On **Wallpaper**, with more than one display, pick a layout above the map: **Different on each display**,
+   **Same on all**, or **One across all**. For a different wallpaper on each, click a display in the map
+   (it mirrors your real monitor layout).
+2. **Choose…** a video or picture, or drop one anywhere on the window: it goes on the desktop at once.
+   For a playlist, pick several, or use **Add more…** / **Add a folder…** (a folder's new files join in
+   later). Each row has ✕ to take it out, and ↑ ↓ (on the row under the mouse) to change the order.
+   Then choose **Change** (every 10 seconds … every 24 hours, or when each video ends) and **Shuffle**;
+   **Next** skips ahead.
 3. Pick **Fit**. Across all displays, **Fill** crops the picture to cover them and **Stretch** squeezes it to fit.
-   For videos, optionally **Play sound** + volume and speed. These apply live.
-4. Click **Apply**. With the same video on every display, only the main display plays sound.
-5. For music, add songs or a folder in the **Music** card (or drop them on the window) and click **Play**.
+   For videos, optionally **Play sound** and volume; speed is under **More options**. With the same video
+   on every display, only the main display plays sound.
+4. **Stop** takes the wallpaper off the desktop and keeps the list; **Start** puts it back.
+5. On **Music**, choose songs or a folder (or drop them on the window): they start playing.
    **Next song** skips ahead; volume and shuffle apply live. Use it with a picture or a muted video.
+6. **Settings** has Start with Windows, when to pause to save power, updates, and the log folder.
 
 Closing the window keeps wallpapers running in the tray; right-click the tray icon to pause, stop or exit.
 Settings live in `%AppData%\ZWallpaper\settings.json`, logs in `%AppData%\ZWallpaper\logs\`
-(**Open log folder** in the window; attach `zwallpaper.log` to bug reports).
+(**Open log folder** on the Settings tab; attach `zwallpaper.log` to bug reports).
 New versions download in the background; the tray menu then offers **Restart to update**, or the
 update installs the next time ZWallpaper starts.
 Running wallpapers come back when the app starts again (and at sign-in with **Start with Windows**).

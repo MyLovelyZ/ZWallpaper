@@ -9,51 +9,98 @@
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
         Title="ZWallpaper"
         Icon="/Assets/zwallpaper.ico"
-        Width="900" Height="960" MinWidth="780" MinHeight="560"
+        Width="880" Height="880" MinWidth="720" MinHeight="560"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource ApplicationBackgroundBrush}"
         AllowDrop="True" PreviewDragOver="OnPreviewDragOver" PreviewDrop="OnPreviewDrop">
 
     <Window.Resources>
-        <!-- A list of files and folders with its buttons: a wallpaper's videos and pictures, or the music's songs. -->
+        <FontFamily x:Key="Icons">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+
+        <!-- The small ✕ ↑ ↓ buttons on a row of a list. -->
+        <Style x:Key="RowButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="FontFamily" Value="{StaticResource Icons}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="2,0,0,0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+
+        <!-- A list of files and folders: a wallpaper's videos and pictures, or the music's songs. -->
         <DataTemplate x:Key="FileList" DataType="{x:Type vm:PlaylistEditor}">
             <StackPanel>
                 <Grid>
-                    <ListBox ItemsSource="{Binding Entries}" SelectedItem="{Binding Selected}"
-                             MinHeight="44" MaxHeight="172" BorderThickness="1" Padding="2"
+                    <ListBox x:Name="List" ItemsSource="{Binding Entries}" SelectedItem="{Binding Selected}"
+                             MinHeight="52" MaxHeight="190" BorderThickness="1" Padding="2"
                              BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                              Background="{DynamicResource ControlFillColorDefaultBrush}"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
-                                <Setter Property="Padding" Value="10,5" />
-                                <Setter Property="MinHeight" Value="32" />
+                                <Setter Property="Padding" Value="10,2,4,2" />
+                                <Setter Property="MinHeight" Value="34" />
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                             </Style>
                         </ListBox.ItemContainerStyle>
                         <ListBox.ItemTemplate>
                             <DataTemplate DataType="{x:Type vm:PlaylistEntry}">
-                                <DockPanel ToolTip="{Binding Path}">
+                                <DockPanel ToolTip="{Binding Path}" Background="Transparent">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <!-- ↑ ↓ on the row under the mouse (or selected), when there's an order to change. -->
+                                        <StackPanel Orientation="Horizontal">
+                                            <StackPanel.Style>
+                                                <Style TargetType="StackPanel">
+                                                    <Setter Property="Visibility" Value="Hidden" />
+                                                    <Style.Triggers>
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True" />
+                                                                <Condition Binding="{Binding DataContext.CanReorder, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True" />
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </MultiDataTrigger>
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True" />
+                                                                <Condition Binding="{Binding DataContext.CanReorder, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True" />
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </MultiDataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </StackPanel.Style>
+                                            <Button Style="{StaticResource RowButton}" Content="&#xE70E;" ToolTip="Move up"
+                                                    Command="{Binding DataContext.MoveUpCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                                    CommandParameter="{Binding}" />
+                                            <Button Style="{StaticResource RowButton}" Content="&#xE70D;" ToolTip="Move down"
+                                                    Command="{Binding DataContext.MoveDownCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                                    CommandParameter="{Binding}" />
+                                        </StackPanel>
+                                        <Button Style="{StaticResource RowButton}" Content="&#xE711;" ToolTip="Take it out of the list"
+                                                Command="{Binding DataContext.RemoveCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                                CommandParameter="{Binding}" />
+                                    </StackPanel>
                                     <TextBlock Text="{Binding Icon}" Width="24" VerticalAlignment="Center" />
                                     <TextBlock DockPanel.Dock="Right" Text="{Binding Where}" Style="{StaticResource SecondaryText}"
-                                               MaxWidth="280" Margin="16,0,0,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                               MaxWidth="240" Margin="16,0,8,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                     <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                 </DockPanel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
                     <TextBlock Text="{Binding EmptyText}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap"
-                               Margin="14,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" Margin="14,0" IsHitTestVisible="False"
                                Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisible}}" />
                 </Grid>
                 <WrapPanel Margin="0,8,0,0">
-                    <Button Content="Browse…" Command="{Binding BrowseCommand}" MinWidth="90" ToolTip="{Binding BrowseTip}" />
-                    <Button Content="Add files…" Command="{Binding AddFilesCommand}" Margin="8,0,0,0"
-                            ToolTip="Pick more files to add to the end of the list." />
-                    <Button Content="Add folder…" Command="{Binding AddFolderCommand}" Margin="8,0,0,0" ToolTip="{Binding AddFolderTip}" />
-                    <Button Content="Remove" Command="{Binding RemoveCommand}" Margin="20,0,0,0" ToolTip="Take the selected one out of the list." />
-                    <Button Content="↑" Command="{Binding MoveUpCommand}" Margin="8,0,0,0" MinWidth="36" ToolTip="Move the selected one up." />
-                    <Button Content="↓" Command="{Binding MoveDownCommand}" Margin="4,0,0,0" MinWidth="36" ToolTip="Move the selected one down." />
+                    <Button Content="Choose…" Command="{Binding BrowseCommand}" MinWidth="96" ToolTip="{Binding BrowseTip}" />
+                    <Button Content="Add more…" Command="{Binding AddFilesCommand}" Margin="8,0,0,0" ToolTip="{Binding AddFilesTip}" />
+                    <Button Content="Add a folder…" Command="{Binding AddFolderCommand}" Margin="8,0,0,0" ToolTip="{Binding AddFolderTip}" />
                 </WrapPanel>
             </StackPanel>
         </DataTemplate>
@@ -79,7 +126,7 @@
             </Style.Triggers>
         </Style>
 
-        <!-- Green playing, yellow paused or starting, red error, grey stopped. -->
+        <!-- Green playing, yellow paused or starting, red error, grey off. -->
         <Style x:Key="StatusDot" TargetType="Ellipse">
             <Setter Property="Width" Value="10" />
             <Setter Property="Height" Value="10" />
@@ -101,37 +148,45 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
+
+        <!-- The status strip under a tab's title, with its buttons. -->
+        <Style x:Key="StatusBar" TargetType="Border">
+            <Setter Property="Margin" Value="0,12,0,0" />
+            <Setter Property="Padding" Value="14,10" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+        </Style>
+
+        <!-- A tab's header: its icon (the Tag) and its name. -->
+        <DataTemplate x:Key="TabHeader">
+            <StackPanel Orientation="Horizontal" Margin="4,2">
+                <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource AncestorType=TabItem}}" FontFamily="{StaticResource Icons}"
+                           FontSize="15" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBlock Text="{Binding}" FontSize="14" VerticalAlignment="Center" />
+            </StackPanel>
+        </DataTemplate>
     </Window.Resources>
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-    <Grid Margin="28,20,28,20">
+    <Grid Margin="24,16,24,0">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
+            <RowDefinition />
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel>
-                <TextBlock Text="ZWallpaper" FontSize="28" FontWeight="SemiBold" />
-                <TextBlock Text="Video and picture wallpapers behind your desktop icons" Style="{StaticResource SecondaryText}" Margin="0,2,0,0" />
+        <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="{Binding PauseText}" Command="{Binding TogglePauseCommand}" MinWidth="104"
+                        ToolTip="Freezes every wallpaper and the music, or starts them again." />
+                <Button Content="Stop all" Command="{Binding StopAllCommand}" MinWidth="88" Margin="8,0,0,0"
+                        ToolTip="Takes every wallpaper off the desktop and stops the music." />
             </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Content="{Binding PauseText}" Command="{Binding TogglePauseCommand}" MinWidth="110" />
-                <Button Content="Stop all" Command="{Binding StopAllCommand}" MinWidth="90" Margin="8,0,0,0" />
-            </StackPanel>
-        </Grid>
+            <TextBlock Text="ZWallpaper" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </DockPanel>
 
         <!-- Message banner -->
-        <Border Grid.Row="1" Margin="0,16,0,0" Padding="16,10" CornerRadius="6"
+        <Border Grid.Row="1" Margin="0,12,0,0" Padding="16,10" CornerRadius="6"
                 Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1"
                 Visibility="{Binding Message, Converter={StaticResource NullToCollapsed}}">
@@ -141,268 +196,301 @@
             </DockPanel>
         </Border>
 
-        <!-- Displays map -->
-        <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0,16,0,0">
-            <StackPanel>
-                <DockPanel>
-                    <TextBlock Text="Displays" Style="{StaticResource SectionTitle}" />
-                    <TextBlock Text="{Binding LayoutHint}" Style="{StaticResource SecondaryText}"
-                               HorizontalAlignment="Right" VerticalAlignment="Center" />
-                </DockPanel>
+        <TabControl Grid.Row="2" Margin="0,10,0,0" SelectedIndex="{Binding SelectedTab}" Background="Transparent" BorderThickness="0">
 
-                <WrapPanel Margin="0,10,0,0" Visibility="{Binding ShowLayoutChoice, Converter={StaticResource BoolToVisible}}">
-                    <RadioButton GroupName="Layout" Content="Different on each display" IsChecked="{Binding IsPerDisplay}" Margin="0,0,24,0"
-                                 ToolTip="Each display gets its own video or picture (or none)." />
-                    <RadioButton GroupName="Layout" Content="Same on all displays" IsChecked="{Binding IsDuplicate}" Margin="0,0,24,0"
-                                 ToolTip="One video or picture, shown on every display and fitted to each one." />
-                    <RadioButton GroupName="Layout" Content="One across all displays" IsChecked="{Binding IsSpan}"
-                                 ToolTip="One video or picture stretched over all displays, as if they were one big screen. Fill crops it to cover them; Stretch squeezes it to fit exactly." />
-                </WrapPanel>
+            <!-- ==== Wallpaper ==== -->
+            <TabItem Header="Wallpaper" Tag="&#xE91B;" HeaderTemplate="{StaticResource TabHeader}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="0,14,0,20">
 
-                <ListBox ItemsSource="{Binding Monitors}" SelectedItem="{Binding SelectedMonitor}"
-                         IsHitTestVisible="{Binding IsPerDisplay}"
-                         Width="{Binding LayoutWidth}" Height="{Binding LayoutHeight}"
-                         HorizontalAlignment="Center" Margin="0,16,0,4"
-                         KeyboardNavigation.DirectionalNavigation="Cycle">
-                    <ListBox.Template>
-                        <ControlTemplate TargetType="ListBox">
-                            <ItemsPresenter />
-                        </ControlTemplate>
-                    </ListBox.Template>
-                    <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <Canvas />
-                        </ItemsPanelTemplate>
-                    </ListBox.ItemsPanel>
-                    <ListBox.ItemContainerStyle>
-                        <Style TargetType="ListBoxItem">
-                            <Setter Property="Canvas.Left" Value="{Binding X}" />
-                            <Setter Property="Canvas.Top" Value="{Binding Y}" />
-                            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-                            <Setter Property="Template">
-                                <Setter.Value>
-                                    <ControlTemplate TargetType="ListBoxItem">
-                                        <Border x:Name="Tile" Width="{Binding W}" Height="{Binding H}"
-                                                CornerRadius="6" BorderThickness="2" Cursor="Hand" ToolTip="{Binding TileTip}"
-                                                Background="{DynamicResource ControlFillColorDefaultBrush}"
-                                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
-                                            <Grid>
-                                                <!-- What the display shows, placed as on the screen (black bars and all);
-                                                     dimmed while it isn't running. A dark layer keeps the text readable. -->
-                                                <Border CornerRadius="4" Background="Black"
-                                                        Visibility="{Binding HasPreview, Converter={StaticResource BoolToVisible}}" />
-                                                <Border CornerRadius="4" Background="{Binding Preview}" Opacity="{Binding PreviewOpacity}" />
-                                                <Border x:Name="Shade" CornerRadius="4" Background="Black" Opacity="0.4"
-                                                        Visibility="{Binding HasPreview, Converter={StaticResource BoolToVisible}}" />
-                                                <StackPanel VerticalAlignment="Center" Margin="8">
-                                                    <TextBlock Text="{Binding Number}" FontSize="30" FontWeight="SemiBold" Style="{StaticResource TileText}" />
-                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Style="{StaticResource TileText}" />
-                                                    <TextBlock Text="{Binding Resolution}" Style="{StaticResource TileSecondaryText}" />
-                                                    <TextBlock Text="{Binding TileStatus}" Margin="0,8,0,0" Style="{StaticResource TileText}" />
-                                                </StackPanel>
-                                            </Grid>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="Tile" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
-                                                <Setter TargetName="Shade" Property="Opacity" Value="0.25" />
-                                            </Trigger>
-                                            <Trigger Property="IsSelected" Value="True">
-                                                <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
-                                            </Trigger>
-                                            <!-- Same / one-across: the panel below is for every display, so mark them all. -->
-                                            <DataTrigger Binding="{Binding DataContext.IsPerDisplay, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="False">
-                                                <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
-                                                <Setter TargetName="Tile" Property="Cursor" Value="Arrow" />
-                                            </DataTrigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </ListBox.ItemContainerStyle>
-                </ListBox>
-            </StackPanel>
-        </Border>
+                        <!-- How the displays share out the wallpaper -->
+                        <WrapPanel HorizontalAlignment="Center" Visibility="{Binding ShowLayoutChoice, Converter={StaticResource BoolToVisible}}">
+                            <RadioButton GroupName="Layout" Content="Different on each display" IsChecked="{Binding IsPerDisplay}" Margin="0,0,24,0"
+                                         ToolTip="Each display gets its own video or picture (or none)." />
+                            <RadioButton GroupName="Layout" Content="Same on all" IsChecked="{Binding IsDuplicate}" Margin="0,0,24,0"
+                                         ToolTip="One video or picture, shown on every display and fitted to each one." />
+                            <RadioButton GroupName="Layout" Content="One across all" IsChecked="{Binding IsSpan}"
+                                         ToolTip="One video or picture stretched over all displays, as if they were one big screen. Fill crops it to cover them; Stretch squeezes it to fit exactly." />
+                        </WrapPanel>
 
-        <!-- Settings for the selected display, or for all displays in the shared layouts -->
-        <Border Grid.Row="3" Style="{StaticResource Card}" Margin="0,16,0,0" VerticalAlignment="Top"
-                DataContext="{Binding Current}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="80" />
-                    <ColumnDefinition />
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
+                        <!-- The displays as they're arranged, each showing its wallpaper -->
+                        <ListBox ItemsSource="{Binding Monitors}" SelectedItem="{Binding SelectedMonitor}"
+                                 IsHitTestVisible="{Binding IsPerDisplay}"
+                                 Width="{Binding LayoutWidth}" Height="{Binding LayoutHeight}"
+                                 HorizontalAlignment="Center" Margin="0,14,0,0"
+                                 KeyboardNavigation.DirectionalNavigation="Cycle">
+                            <ListBox.Template>
+                                <ControlTemplate TargetType="ListBox">
+                                    <ItemsPresenter />
+                                </ControlTemplate>
+                            </ListBox.Template>
+                            <ListBox.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas />
+                                </ItemsPanelTemplate>
+                            </ListBox.ItemsPanel>
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="Canvas.Left" Value="{Binding X}" />
+                                    <Setter Property="Canvas.Top" Value="{Binding Y}" />
+                                    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <Border x:Name="Tile" Width="{Binding W}" Height="{Binding H}"
+                                                        CornerRadius="6" BorderThickness="2" Cursor="Hand" ToolTip="{Binding TileTip}"
+                                                        Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                                        BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                                                    <Grid>
+                                                        <!-- What the display shows, placed as on the screen (black bars and all);
+                                                             dimmed while it's off. A dark layer keeps the text readable. -->
+                                                        <Border CornerRadius="4" Background="Black"
+                                                                Visibility="{Binding HasPreview, Converter={StaticResource BoolToVisible}}" />
+                                                        <Border CornerRadius="4" Background="{Binding Preview}" Opacity="{Binding PreviewOpacity}" />
+                                                        <Border x:Name="Shade" CornerRadius="4" Background="Black" Opacity="0.4"
+                                                                Visibility="{Binding HasPreview, Converter={StaticResource BoolToVisible}}" />
+                                                        <StackPanel VerticalAlignment="Center" Margin="8">
+                                                            <TextBlock Text="{Binding Number}" FontSize="30" FontWeight="SemiBold" Style="{StaticResource TileText}" />
+                                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Style="{StaticResource TileText}" />
+                                                            <TextBlock Text="{Binding Resolution}" Style="{StaticResource TileSecondaryText}" />
+                                                            <TextBlock Text="{Binding TileStatus}" Margin="0,8,0,0" Style="{StaticResource TileText}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Tile" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}" />
+                                                        <Setter TargetName="Shade" Property="Opacity" Value="0.25" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                                    </Trigger>
+                                                    <!-- Same / one across: the panel below is for every display, so mark them all. -->
+                                                    <DataTrigger Binding="{Binding DataContext.IsPerDisplay, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="False">
+                                                        <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                                        <Setter TargetName="Tile" Property="Cursor" Value="Arrow" />
+                                                    </DataTrigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                        </ListBox>
+                        <TextBlock Text="{Binding LayoutHint}" Style="{StaticResource SecondaryText}" HorizontalAlignment="Center" Margin="0,8,0,0"
+                                   Visibility="{Binding ShowLayoutChoice, Converter={StaticResource BoolToVisible}}" />
 
-                <StackPanel Grid.ColumnSpan="2">
-                    <TextBlock Text="{Binding Title}" Style="{StaticResource SectionTitle}" />
-                    <TextBlock Text="{Binding Details}" Style="{StaticResource SecondaryText}" Margin="0,2,0,6" />
-                </StackPanel>
+                        <!-- The selected display's wallpaper, or the one for all displays -->
+                        <Border Style="{StaticResource Card}" Margin="0,16,0,0" DataContext="{Binding Current}">
+                            <StackPanel>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Details}" Style="{StaticResource SecondaryText}"
+                                               VerticalAlignment="Center" Margin="16,0,0,0" />
+                                    <TextBlock Text="{Binding Title}" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis" />
+                                </DockPanel>
 
-                <!-- Files: one video or picture, or several (and folders) taking turns -->
-                <TextBlock Grid.Row="1" Text="Files" Style="{StaticResource FieldLabel}" VerticalAlignment="Top" Margin="0,26,0,0" />
-                <ContentControl Grid.Row="1" Grid.Column="1" Margin="0,14,0,0" Focusable="False"
-                                Content="{Binding Files}" ContentTemplate="{StaticResource FileList}" />
+                                <!-- Status, and what you can do about it -->
+                                <Border Style="{StaticResource StatusBar}">
+                                    <DockPanel>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                            <Button Content="Next" MinWidth="70" Margin="0,0,8,0" ToolTip="Go to the next one now."
+                                                    Command="{Binding DataContext.NextCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    Visibility="{Binding IsRunningPlaylist, Converter={StaticResource BoolToVisible}}" />
+                                            <Button Content="Start" MinWidth="80" Style="{DynamicResource AccentButtonStyle}"
+                                                    ToolTip="Put it on the desktop again."
+                                                    Command="{Binding DataContext.StartCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    Visibility="{Binding CanStart, Converter={StaticResource BoolToVisible}}" />
+                                            <Button Content="Stop" MinWidth="80" ToolTip="Take it off the desktop. The list stays, so Start puts it back."
+                                                    Command="{Binding DataContext.StopCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    Visibility="{Binding IsRunning, Converter={StaticResource BoolToVisible}}" />
+                                        </StackPanel>
+                                        <Ellipse Style="{StaticResource StatusDot}" />
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding StatusDetails}" Style="{StaticResource SecondaryText}" FontSize="12"
+                                                       TextWrapping="Wrap" Margin="0,2,0,0"
+                                                       Visibility="{Binding StatusDetails, Converter={StaticResource NullToCollapsed}}" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
 
-                <!-- Change (playlists only) -->
-                <TextBlock Grid.Row="2" Text="Change" Style="{StaticResource FieldLabel}"
-                           Visibility="{Binding IsPlaylist, Converter={StaticResource BoolToVisible}}" />
-                <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Margin="0,14,0,0"
-                            Visibility="{Binding IsPlaylist, Converter={StaticResource BoolToVisible}}">
-                    <ComboBox Width="200" ItemsSource="{Binding ChangeChoices}" DisplayMemberPath="Label"
-                              SelectedValuePath="Seconds" SelectedValue="{Binding ChangeSeconds}"
-                              ToolTip="How long each video or picture stays before the next one. Applies immediately." />
-                    <CheckBox Content="Shuffle" IsChecked="{Binding Shuffle}" Margin="16,0,0,0" VerticalAlignment="Center"
-                              ToolTip="A random order, different every time round. Each one is shown once before any comes again." />
-                    <Button Content="Next" MinWidth="70" Margin="8,0,0,0"
-                            Command="{Binding DataContext.NextCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                            ToolTip="Go to the next one now." />
-                    <TextBlock Text="{Binding ChangeHint}" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" Margin="14,0,0,0" />
-                </StackPanel>
+                                <!-- One video or picture, or several (and folders) taking turns -->
+                                <ContentControl Margin="0,12,0,0" Focusable="False"
+                                                Content="{Binding Files}" ContentTemplate="{StaticResource FileList}" />
 
-                <!-- Fit -->
-                <TextBlock Grid.Row="3" Text="Fit" Style="{StaticResource FieldLabel}" />
-                <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Margin="0,14,0,0">
-                    <ComboBox Width="150" SelectedItem="{Binding Fit}" ItemsSource="{Binding FitModes}" />
-                    <TextBlock Text="{Binding FitHint}" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" Margin="14,0,0,0" />
-                </StackPanel>
+                                <Grid Margin="0,4,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="80" />
+                                        <ColumnDefinition />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
 
-                <!-- Sound (videos only) -->
-                <TextBlock Grid.Row="4" Text="Sound" Style="{StaticResource FieldLabel}"
-                           Visibility="{Binding ShowsVideoOptions, Converter={StaticResource BoolToVisible}}" />
-                <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Margin="0,14,0,0"
-                            Visibility="{Binding ShowsVideoOptions, Converter={StaticResource BoolToVisible}}">
-                    <CheckBox Content="Play sound" IsChecked="{Binding Audio}" VerticalAlignment="Center" MinWidth="130"
-                              ToolTip="The video's own sound. Off: muted (it isn't even decoded)." />
-                    <Slider Width="220" Minimum="0" Maximum="100" IsSnapToTickEnabled="True" TickFrequency="1"
-                            Value="{Binding Volume}" IsEnabled="{Binding Audio}" VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding Volume, StringFormat={}{0} %}" Width="50" Margin="12,0,0,0" VerticalAlignment="Center" />
-                </StackPanel>
+                                    <!-- Change (playlists only) -->
+                                    <TextBlock Text="Change" Style="{StaticResource FieldLabel}"
+                                               Visibility="{Binding IsPlaylist, Converter={StaticResource BoolToVisible}}" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,14,0,0"
+                                                Visibility="{Binding IsPlaylist, Converter={StaticResource BoolToVisible}}">
+                                        <ComboBox Width="200" ItemsSource="{Binding ChangeChoices}" DisplayMemberPath="Label"
+                                                  SelectedValuePath="Seconds" SelectedValue="{Binding ChangeSeconds}"
+                                                  ToolTip="How long each video or picture stays before the next one." />
+                                        <CheckBox Content="Shuffle" IsChecked="{Binding Shuffle}" Margin="16,0,0,0" VerticalAlignment="Center"
+                                                  ToolTip="A random order, different every time round. Each one is shown once before any comes again." />
+                                        <TextBlock Text="{Binding ChangeHint}" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" Margin="14,0,0,0" />
+                                    </StackPanel>
 
-                <!-- Speed (videos only) -->
-                <TextBlock Grid.Row="5" Text="Speed" Style="{StaticResource FieldLabel}"
-                           Visibility="{Binding ShowsVideoOptions, Converter={StaticResource BoolToVisible}}" />
-                <StackPanel Grid.Row="5" Grid.Column="1" Orientation="Horizontal" Margin="0,14,0,0"
-                            Visibility="{Binding ShowsVideoOptions, Converter={StaticResource BoolToVisible}}">
-                    <TextBlock Text="0.25×" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <Slider Width="300" Minimum="0.25" Maximum="2" IsSnapToTickEnabled="True" TickFrequency="0.05"
-                            SmallChange="0.05" LargeChange="0.25" Value="{Binding Speed}" VerticalAlignment="Center"
-                            ToolTip="Slower or faster playback. Applies immediately." />
-                    <TextBlock Text="2×" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" Margin="8,0,0,0" />
-                    <TextBlock Text="{Binding SpeedText}" Width="90" Margin="16,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" />
-                    <Button Content="Reset" Command="{Binding ResetSpeedCommand}" MinWidth="70" />
-                </StackPanel>
+                                    <!-- Fit -->
+                                    <TextBlock Grid.Row="1" Text="Fit" Style="{StaticResource FieldLabel}" />
+                                    <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Margin="0,14,0,0">
+                                        <ComboBox Width="150" SelectedItem="{Binding Fit}" ItemsSource="{Binding FitModes}" />
+                                        <TextBlock Text="{Binding FitHint}" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" Margin="14,0,0,0" />
+                                    </StackPanel>
 
-                <!-- Actions -->
-                <StackPanel Grid.Row="6" Grid.Column="1" Orientation="Horizontal" Margin="0,22,0,0">
-                    <Button Content="Apply" Style="{DynamicResource AccentButtonStyle}" MinWidth="110"
-                            Command="{Binding DataContext.ApplyCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
-                    <Button Content="Stop" MinWidth="90" Margin="8,0,0,0"
-                            Command="{Binding DataContext.StopCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
-                </StackPanel>
+                                    <!-- Sound (videos only) -->
+                                    <TextBlock Grid.Row="2" Text="Sound" Style="{StaticResource FieldLabel}"
+                                               Visibility="{Binding ShowsVideoOptions, Converter={StaticResource BoolToVisible}}" />
+                                    <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Margin="0,14,0,0"
+                                                Visibility="{Binding ShowsVideoOptions, Converter={StaticResource BoolToVisible}}">
+                                        <CheckBox Content="Play sound" IsChecked="{Binding Audio}" VerticalAlignment="Center" MinWidth="130"
+                                                  ToolTip="The video's own sound. Off: muted (it isn't even decoded)." />
+                                        <Slider Width="200" Minimum="0" Maximum="100" IsSnapToTickEnabled="True" TickFrequency="1"
+                                                Value="{Binding Volume}" IsEnabled="{Binding Audio}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Volume, StringFormat={}{0} %}" Width="50" Margin="12,0,0,0" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Grid>
 
-                <!-- Status -->
-                <Border Grid.Row="7" Grid.ColumnSpan="2" Margin="0,20,0,0" Padding="14,10" CornerRadius="6"
-                        Background="{DynamicResource SubtleFillColorSecondaryBrush}">
-                    <DockPanel>
-                        <Ellipse Style="{StaticResource StatusDot}" />
-                        <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                    </DockPanel>
-                </Border>
-            </Grid>
-        </Border>
+                                <!-- Rarely needed -->
+                                <Expander Header="More options" Margin="0,14,0,0"
+                                          Visibility="{Binding ShowsVideoOptions, Converter={StaticResource BoolToVisible}}">
+                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,4">
+                                        <TextBlock Text="Speed" Width="80" VerticalAlignment="Center" />
+                                        <TextBlock Text="0.25×" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <Slider Width="240" Minimum="0.25" Maximum="2" IsSnapToTickEnabled="True" TickFrequency="0.05"
+                                                SmallChange="0.05" LargeChange="0.25" Value="{Binding Speed}" VerticalAlignment="Center"
+                                                ToolTip="Slower or faster playback." />
+                                        <TextBlock Text="2×" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                                        <TextBlock Text="{Binding SpeedText}" Width="90" Margin="16,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" />
+                                        <Button Content="Reset" Command="{Binding ResetSpeedCommand}" MinWidth="70" />
+                                    </StackPanel>
+                                </Expander>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
 
-        <!-- Music: songs in the background, whatever the wallpapers are -->
-        <Border Grid.Row="4" Style="{StaticResource Card}" Margin="0,16,0,0" DataContext="{Binding Music}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="80" />
-                    <ColumnDefinition />
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
+            <!-- ==== Music ==== -->
+            <TabItem Header="Music" Tag="&#xE8D6;" HeaderTemplate="{StaticResource TabHeader}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <Border Style="{StaticResource Card}" Margin="0,14,0,20" VerticalAlignment="Top" DataContext="{Binding Music}">
+                        <StackPanel>
+                            <TextBlock Text="Music" Style="{StaticResource SectionTitle}" />
+                            <TextBlock Text="Your own songs in the background, round and round. A video's own sound is on the Wallpaper tab."
+                                       Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,2,0,0" />
 
-                <StackPanel Grid.ColumnSpan="2">
-                    <TextBlock Text="Music" Style="{StaticResource SectionTitle}" />
-                    <TextBlock Text="Your own songs in the background, round and round. A video's own sound is set above."
-                               Style="{StaticResource SecondaryText}" Margin="0,2,0,6" />
-                </StackPanel>
+                            <Border Style="{StaticResource StatusBar}">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                        <Button Content="Next song" MinWidth="90" Margin="0,0,8,0" Command="{Binding NextCommand}"
+                                                Visibility="{Binding IsOn, Converter={StaticResource BoolToVisible}}" />
+                                        <Button Content="Play" MinWidth="80" Style="{DynamicResource AccentButtonStyle}" Command="{Binding PlayCommand}"
+                                                ToolTip="Plays the list. Pauses by itself while a game or film is fullscreen, and while the PC is locked."
+                                                Visibility="{Binding CanPlay, Converter={StaticResource BoolToVisible}}" />
+                                        <Button Content="Stop" MinWidth="80" Command="{Binding StopCommand}"
+                                                Visibility="{Binding IsOn, Converter={StaticResource BoolToVisible}}" />
+                                    </StackPanel>
+                                    <Ellipse Style="{StaticResource StatusDot}" />
+                                    <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </Border>
 
-                <TextBlock Grid.Row="1" Text="Songs" Style="{StaticResource FieldLabel}" VerticalAlignment="Top" Margin="0,26,0,0" />
-                <ContentControl Grid.Row="1" Grid.Column="1" Margin="0,14,0,0" Focusable="False"
-                                Content="{Binding Songs}" ContentTemplate="{StaticResource FileList}" />
+                            <ContentControl Margin="0,12,0,0" Focusable="False"
+                                            Content="{Binding Songs}" ContentTemplate="{StaticResource FileList}" />
 
-                <TextBlock Grid.Row="2" Text="Options" Style="{StaticResource FieldLabel}" />
-                <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Margin="0,14,0,0">
-                    <CheckBox Content="Shuffle" IsChecked="{Binding Shuffle}" VerticalAlignment="Center" MinWidth="130"
-                              ToolTip="Play the songs in a random order. Applies from the next song." />
-                    <TextBlock Text="Volume" VerticalAlignment="Center" Margin="0,0,12,0" />
-                    <Slider Width="220" Minimum="0" Maximum="100" IsSnapToTickEnabled="True" TickFrequency="1"
-                            Value="{Binding Volume}" VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding Volume, StringFormat={}{0} %}" Width="50" Margin="12,0,0,0" VerticalAlignment="Center" />
-                </StackPanel>
+                            <Grid Margin="0,4,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="80" />
+                                    <ColumnDefinition />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Volume" Style="{StaticResource FieldLabel}" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="0,14,0,0">
+                                    <Slider Width="200" Minimum="0" Maximum="100" IsSnapToTickEnabled="True" TickFrequency="1"
+                                            Value="{Binding Volume}" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding Volume, StringFormat={}{0} %}" Width="50" Margin="12,0,0,0" VerticalAlignment="Center" />
+                                    <CheckBox Content="Shuffle" IsChecked="{Binding Shuffle}" VerticalAlignment="Center" Margin="16,0,0,0"
+                                              ToolTip="Play the songs in a random order. Applies from the next song." />
+                                </StackPanel>
+                            </Grid>
 
-                <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Margin="0,22,0,0">
-                    <Button Content="Play" Style="{DynamicResource AccentButtonStyle}" MinWidth="110" Command="{Binding PlayCommand}"
-                            ToolTip="Plays the list. Pauses by itself while a game or film is fullscreen, and while the PC is locked." />
-                    <Button Content="Stop" MinWidth="90" Margin="8,0,0,0" Command="{Binding StopCommand}" />
-                    <Button Content="Next song" MinWidth="100" Margin="8,0,0,0" Command="{Binding NextCommand}" />
-                </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </ScrollViewer>
+            </TabItem>
 
-                <Border Grid.Row="4" Grid.ColumnSpan="2" Margin="0,20,0,0" Padding="14,10" CornerRadius="6"
-                        Background="{DynamicResource SubtleFillColorSecondaryBrush}">
-                    <DockPanel>
-                        <Ellipse Style="{StaticResource StatusDot}" />
-                        <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                    </DockPanel>
-                </Border>
-            </Grid>
-        </Border>
+            <!-- ==== Settings ==== -->
+            <TabItem Header="Settings" Tag="&#xE713;" HeaderTemplate="{StaticResource TabHeader}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="0,14,0,20">
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Startup" Style="{StaticResource SectionTitle}" />
+                                <CheckBox Content="Start with Windows" IsChecked="{Binding StartWithWindows}" Margin="0,10,0,0"
+                                          ToolTip="Your wallpapers and music come back when you sign in." />
+                                <TextBlock Text="Closing the window keeps the wallpapers running. ZWallpaper stays in the tray, by the clock."
+                                           Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                            </StackPanel>
+                        </Border>
 
-        <!-- Footer -->
-        <StackPanel Grid.Row="5" Margin="0,14,0,0">
-            <WrapPanel>
-                <CheckBox Content="Start with Windows" IsChecked="{Binding StartWithWindows}" Margin="0,0,28,0" />
-                <CheckBox Content="Pause when an app is fullscreen" IsChecked="{Binding PauseWhenFullscreen}" Margin="0,0,28,0"
-                          ToolTip="While a game, fullscreen video or presentation covers a display, that display's wallpaper pauses. Saves GPU, CPU and battery." />
-                <CheckBox Content="Pause when an app is maximized" IsChecked="{Binding PauseWhenMaximized}" Margin="0,0,28,0"
-                          ToolTip="A maximized window hides the wallpaper on its display (only the taskbar is left), so that display's wallpaper pauses." />
-                <CheckBox Content="Pause on battery" IsChecked="{Binding PauseOnBattery}" Margin="0,0,28,0"
-                          ToolTip="While the laptop is unplugged, wallpapers stop on their current frame. Saves battery." />
-                <CheckBox Content="Pause while Energy Saver is on" IsChecked="{Binding PauseInEnergySaver}" Margin="0,0,28,0"
-                          ToolTip="While Windows' Energy Saver (Battery Saver) is on, wallpapers stop on their current frame." />
-                <CheckBox Content="Check for updates automatically" IsChecked="{Binding CheckForUpdatesAutomatically}"
-                          ToolTip="Looks for a new version on GitHub at startup and twice a day, and downloads it in the background. It installs when you restart ZWallpaper." />
-            </WrapPanel>
-            <DockPanel Margin="0,12,0,0" LastChildFill="False">
-                <Button DockPanel.Dock="Left" Content="Open log folder" Command="{Binding OpenLogFolderCommand}"
-                        ToolTip="The log helps with bug reports: attach zwallpaper.log when you report a problem." />
-                <Button DockPanel.Dock="Left" Content="Check for updates" Command="{Binding CheckForUpdatesCommand}" Margin="8,0,0,0" />
-                <Button DockPanel.Dock="Left" Content="Restart to update" Command="{Binding RestartToUpdateCommand}" Margin="8,0,0,0"
-                        Style="{DynamicResource AccentButtonStyle}"
-                        Visibility="{Binding IsUpdateReady, Converter={StaticResource BoolToVisible}}" />
-                <TextBlock DockPanel.Dock="Left" Text="{Binding UpdateText}" Style="{StaticResource SecondaryText}"
-                           VerticalAlignment="Center" Margin="12,0,0,0" TextTrimming="CharacterEllipsis" />
-                <TextBlock DockPanel.Dock="Right" Text="{Binding VersionText}" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" />
-            </DockPanel>
-            <TextBlock Text="Closing this window keeps wallpapers running in the tray." Margin="0,10,0,0"
-                       Style="{StaticResource SecondaryText}" />
-        </StackPanel>
+                        <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Pause to save power" Style="{StaticResource SectionTitle}" />
+                                <TextBlock Text="Wallpapers stop on their current frame:" Style="{StaticResource SecondaryText}" Margin="0,2,0,4" />
+                                <CheckBox Content="While an app is fullscreen" IsChecked="{Binding PauseWhenFullscreen}" Margin="0,6,0,0"
+                                          ToolTip="While a game, fullscreen video or presentation covers a display, that display's wallpaper pauses. Saves GPU, CPU and battery." />
+                                <CheckBox Content="While an app is maximized" IsChecked="{Binding PauseWhenMaximized}" Margin="0,6,0,0"
+                                          ToolTip="A maximized window hides the wallpaper on its display (only the taskbar is left), so that display's wallpaper pauses." />
+                                <CheckBox Content="On battery" IsChecked="{Binding PauseOnBattery}" Margin="0,6,0,0"
+                                          ToolTip="While the laptop is unplugged." />
+                                <CheckBox Content="While Energy Saver is on" IsChecked="{Binding PauseInEnergySaver}" Margin="0,6,0,0"
+                                          ToolTip="While Windows' Energy Saver (Battery Saver) is on." />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                            <StackPanel>
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding VersionText}" Style="{StaticResource SecondaryText}" VerticalAlignment="Center" />
+                                    <TextBlock Text="Updates" Style="{StaticResource SectionTitle}" />
+                                </DockPanel>
+                                <CheckBox Content="Check for updates automatically" IsChecked="{Binding CheckForUpdatesAutomatically}" Margin="0,10,0,0"
+                                          ToolTip="Looks for a new version on GitHub at startup and twice a day, and downloads it in the background. It installs when you restart ZWallpaper." />
+                                <WrapPanel Margin="0,12,0,0">
+                                    <Button Content="Check now" Command="{Binding CheckForUpdatesCommand}" MinWidth="100" />
+                                    <Button Content="Restart to update" Command="{Binding RestartToUpdateCommand}" Margin="8,0,0,0"
+                                            Style="{DynamicResource AccentButtonStyle}"
+                                            Visibility="{Binding IsUpdateReady, Converter={StaticResource BoolToVisible}}" />
+                                    <TextBlock Text="{Binding UpdateText}" Style="{StaticResource SecondaryText}"
+                                               VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Open log folder" Command="{Binding OpenLogFolderCommand}" VerticalAlignment="Center" />
+                                <StackPanel>
+                                    <TextBlock Text="Help" Style="{StaticResource SectionTitle}" />
+                                    <TextBlock Text="Something wrong? Attach zwallpaper.log from the log folder when you report it."
+                                               Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,2,16,0" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
     </Grid>
-    </ScrollViewer>
 </Window>

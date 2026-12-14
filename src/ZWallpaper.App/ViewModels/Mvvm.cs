@@ -24,7 +24,7 @@ public abstract class ObservableObject : INotifyPropertyChanged
 
 /// <summary>
 /// ICommand for sync or async actions. While an async action runs, the command is disabled,
-/// so double-clicking "Apply" can't start two wallpapers.
+/// so double-clicking "Start" can't start two wallpapers.
 /// </summary>
 public sealed class RelayCommand : ICommand
 {
@@ -71,6 +71,30 @@ public sealed class RelayCommand : ICommand
         {
             _running = false;
             CommandManager.InvalidateRequerySuggested();
+        }
+    }
+}
+
+/// <summary>ICommand that acts on its parameter, like a list row's own ✕ button.</summary>
+public sealed class ParameterCommand<T>(Action<T> execute, Func<T, bool>? canExecute = null) : ICommand where T : class
+{
+    public event EventHandler? CanExecuteChanged
+    {
+        add => CommandManager.RequerySuggested += value;
+        remove => CommandManager.RequerySuggested -= value;
+    }
+
+    public bool CanExecute(object? parameter) => parameter is T item && (canExecute?.Invoke(item) ?? true);
+
+    public void Execute(object? parameter)
+    {
+        if (parameter is not T item || !CanExecute(item))
+            return;
+        try { execute(item); }
+        catch (Exception ex)
+        {
+            Log.Error("Command failed", ex);
+            RelayCommand.ErrorHandler?.Invoke(ex);
         }
     }
 }

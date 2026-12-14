@@ -8,6 +8,9 @@ namespace ZWallpaper.App.ViewModels;
 
 public enum PlaylistKind { Wallpapers, Music }
 
+/// <summary>How a list changed: <see cref="Added"/> when files were picked or dropped, not just removed or moved.</summary>
+public sealed record PlaylistChange(bool Added);
+
 /// <summary>One file or folder in a list.</summary>
 public sealed class PlaylistEntry(string path)
 {
@@ -44,14 +47,13 @@ public sealed class PlaylistEditor : ObservableObject
         BrowseCommand = new RelayCommand(Browse);
         AddFilesCommand = new RelayCommand(AddFiles);
         AddFolderCommand = new RelayCommand(AddFolder);
-        RemoveCommand = new RelayCommand(Remove, () => _selected is not null);
-        MoveUpCommand = new RelayCommand(() => MoveSelected(-1), () => _selected is not null && Entries.IndexOf(_selected) > 0);
-        MoveDownCommand = new RelayCommand(() => MoveSelected(+1),
-            () => _selected is not null && Entries.IndexOf(_selected) is var i && i >= 0 && i < Entries.Count - 1);
+        RemoveCommand = new ParameterCommand<PlaylistEntry>(Remove);
+        MoveUpCommand = new ParameterCommand<PlaylistEntry>(e => Move(e, -1), e => Entries.IndexOf(e) > 0);
+        MoveDownCommand = new ParameterCommand<PlaylistEntry>(e => Move(e, +1), e => Entries.IndexOf(e) is var i && i >= 0 && i < Entries.Count - 1);
     }
 
     /// <summary>The list changed (files added, removed or moved).</summary>
-    public event EventHandler? Changed;
+    public event EventHandler<PlaylistChange>? Changed;
 
     public ObservableCollection<PlaylistEntry> Entries { get; } = [];
 
@@ -68,24 +70,33 @@ public sealed class PlaylistEditor : ObservableObject
     public IReadOnlyList<string> Paths => Entries.Select(e => e.Path).ToList();
     public bool IsEmpty => Entries.Count == 0;
 
+    /// <summary>Several files: they can be put in order.</summary>
+    public bool CanReorder => Entries.Count > 1;
+
     public string EmptyText => _kind == PlaylistKind.Wallpapers
-        ? "Nothing chosen yet. Click Browse, or drop videos and pictures on this window."
-        : "No music yet. Add songs or a folder of them, or drop them on this window.";
+        ? "Drop videos and pictures here, or click Choose…"
+        : "Drop songs or a folder of them here, or click Choose…";
 
     public string BrowseTip => _kind == PlaylistKind.Wallpapers
-        ? "Pick one or more videos and pictures. They replace the list."
-        : "Pick one or more songs. They replace the list.";
+        ? "Pick one or more videos and pictures to show instead."
+        : "Pick one or more songs to play instead.";
+
+    public string AddFilesTip => _kind == PlaylistKind.Wallpapers
+        ? "Pick more videos and pictures. They take turns with the ones in the list."
+        : "Pick more songs to add to the end of the list.";
 
     public string AddFolderTip => _kind == PlaylistKind.Wallpapers
-        ? "Every video and picture in a folder (and its subfolders). Files added to it later join in."
+        ? "Every video and picture in a folder (and its subfolders) takes turns. Files added to it later join in."
         : "Every song in a folder (and its subfolders). Songs added to it later join in.";
 
     public RelayCommand BrowseCommand { get; }
     public RelayCommand AddFilesCommand { get; }
     public RelayCommand AddFolderCommand { get; }
-    public RelayCommand RemoveCommand { get; }
-    public RelayCommand MoveUpCommand { get; }
-    public RelayCommand MoveDownCommand { get; }
+
+    /// <summary>The row's ✕, ↑ and ↓ buttons (the entry is the parameter).</summary>
+    public ParameterCommand<PlaylistEntry> RemoveCommand { get; }
+    public ParameterCommand<PlaylistEntry> MoveUpCommand { get; }
+    public ParameterCommand<PlaylistEntry> MoveDownCommand { get; }
 
     /// <summary>Can this list hold that file? (Folders always.)</summary>
     public bool Accepts(string path) =>
@@ -105,7 +116,7 @@ public sealed class PlaylistEditor : ObservableObject
         foreach (var path in accepted)
             Entries.Add(new PlaylistEntry(path));
         Selected = null;
-        RaiseChanged();
+        RaiseChanged(added: true);
         return rejected;
     }
 
@@ -125,7 +136,7 @@ public sealed class PlaylistEditor : ObservableObject
             }
         }
         if (added)
-            RaiseChanged();
+            RaiseChanged(added: true);
         return rejected;
     }
 
@@ -148,32 +159,31 @@ public sealed class PlaylistEditor : ObservableObject
             Add([folder]);
     }
 
-    private void Remove()
+    private void Remove(PlaylistEntry entry)
     {
-        if (_selected is null)
+        if (!Entries.Remove(entry))
             return;
-        int index = Entries.IndexOf(_selected);
-        Entries.Remove(_selected);
-        Selected = Entries.Count == 0 ? null : Entries[Math.Min(index, Entries.Count - 1)];
-        RaiseChanged();
+        if (ReferenceEquals(_selected, entry))
+            Selected = null;
+        RaiseChanged(added: false);
     }
 
-    private void MoveSelected(int by)
+    private void Move(PlaylistEntry entry, int by)
     {
-        if (_selected is null)
-            return;
-        int from = Entries.IndexOf(_selected), to = from + by;
+        int from = Entries.IndexOf(entry), to = from + by;
         if (from < 0 || to < 0 || to >= Entries.Count)
             return;
         Entries.Move(from, to);
-        CommandManager.InvalidateRequerySuggested();
-        RaiseChanged();
+        Selected = entry;
+        RaiseChanged(added: false);
     }
 
-    private void RaiseChanged()
+    private void RaiseChanged(bool added)
     {
         OnPropertyChanged(nameof(IsEmpty));
-        Changed?.Invoke(this, EventArgs.Empty);
+        OnPropertyChanged(nameof(CanReorder));
+        CommandManager.InvalidateRequerySuggested();
+        Changed?.Invoke(this, new PlaylistChange(added));
     }
 
     private string Title(string verb) => _kind == PlaylistKind.Wallpapers

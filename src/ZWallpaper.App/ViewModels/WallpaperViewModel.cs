@@ -44,16 +44,17 @@ public abstract class WallpaperViewModel : ObservableObject
     private WallpaperStatus _status = WallpaperStatus.Stopped;
     private string? _statusDetail;
     private PlaylistPosition? _nowShowing;
+    private bool _copying;
     private readonly MonitorSettings _saved;
 
-    /// <param name="saved">Kept: while the wallpaper runs, its files are the running ones (the edited
-    /// list only replaces them on Apply), so the status describes what's on screen.</param>
+    /// <param name="saved">Kept: while the wallpaper runs, its files are the running ones (an edited
+    /// list replaces them a moment later), so the status describes what's on screen.</param>
     protected WallpaperViewModel(MonitorSettings saved, IFileDialogs dialogs)
     {
         _saved = saved;
         Files = new PlaylistEditor(PlaylistKind.Wallpapers, dialogs, () => ForWhat);
         Files.Set(saved.GetItems());
-        Files.Changed += (_, _) => OnFilesChanged();
+        Files.Changed += (_, change) => OnFilesChanged(change);
         _fit = saved.Fit == FitMode.Tile && !HasImages ? FitMode.Fill : saved.Fit;
         _audio = saved.Audio;
         _volume = Math.Clamp(saved.Volume, 0, 100);
@@ -66,8 +67,11 @@ public abstract class WallpaperViewModel : ObservableObject
     /// <summary>Fit, sound, speed or playlist timing changed: apply to the running wallpaper right away.</summary>
     public event EventHandler? LiveSettingChanged;
 
-    /// <summary>Any saved setting changed (including the files, which only take effect on Apply).</summary>
+    /// <summary>Any saved setting changed (including the files).</summary>
     public event EventHandler? SettingChanged;
+
+    /// <summary>Someone changed the files (picked, dropped, removed or moved some): show them now.</summary>
+    public event EventHandler<PlaylistChange>? FilesEdited;
 
     public abstract string Title { get; }
     public abstract string Details { get; }
@@ -114,7 +118,7 @@ public abstract class WallpaperViewModel : ObservableObject
     /// <summary>Sound and speed only mean something for videos.</summary>
     public bool ShowsVideoOptions => !HasFile || HasVideos;
 
-    private void OnFilesChanged()
+    private void OnFilesChanged(PlaylistChange change)
     {
         if (_fit == FitMode.Tile && !HasImages)
         {
@@ -130,8 +134,11 @@ public abstract class WallpaperViewModel : ObservableObject
         OnPropertyChanged(nameof(ChangeHint));
         OnPropertyChanged(nameof(FileName));
         OnPropertyChanged(nameof(TileStatus));
-        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(CanStart));
+        RefreshStatusText();
         SettingChanged?.Invoke(this, EventArgs.Empty);
+        if (!_copying)
+            FilesEdited?.Invoke(this, change);
     }
 
     // ---- Playlist -------------------------------------------------------------------------------
@@ -160,15 +167,23 @@ public abstract class WallpaperViewModel : ObservableObject
     public void SetNowShowing(PlaylistPosition? position)
     {
         _nowShowing = position;
-        OnPropertyChanged(nameof(FileName));
-        OnPropertyChanged(nameof(TileStatus));
-        OnPropertyChanged(nameof(StatusText));
+        RefreshRunning();
     }
 
-    /// <summary>"3 of 12  ·  beach.jpg" while a playlist runs.</summary>
-    protected string? PlaylistLine => _nowShowing is { } p && IsRunningPlaylist
-        ? $"{p.Number} of {p.Count}  ·  {Path.GetFileName(p.File)}"
-        : null;
+    /// <summary>
+    /// The running files were saved (new ones went on the desktop, or it came off): a video that keeps
+    /// playing reports no new status, but it may have become, or stopped being, a playlist.
+    /// </summary>
+    public void RefreshRunning()
+    {
+        OnPropertyChanged(nameof(IsRunningPlaylist));
+        OnPropertyChanged(nameof(FileName));
+        OnPropertyChanged(nameof(TileStatus));
+        RefreshStatusText();
+    }
+
+    /// <summary>"3 of 12" while a playlist runs.</summary>
+    protected string? PlaylistLine => _nowShowing is { } p && IsRunningPlaylist ? $"{p.Number} of {p.Count}" : null;
 
     // ---- Settings -----------------------------------------------------------------------------
     /// <summary>Tile is for pictures only.</summary>
@@ -249,10 +264,12 @@ public abstract class WallpaperViewModel : ObservableObject
         s.Speed = _speed;
     }
 
-    /// <summary>Takes over another wallpaper's files and settings.</summary>
+    /// <summary>Takes over another wallpaper's files and settings (without starting it).</summary>
     public void CopyFrom(WallpaperViewModel other)
     {
-        Files.Set(other.Files.Paths);
+        _copying = true;
+        try { Files.Set(other.Files.Paths); }
+        finally { _copying = false; }
         ChangeSeconds = other.ChangeSeconds;
         Shuffle = other.Shuffle;
         Fit = other.Fit;
@@ -272,25 +289,56 @@ public abstract class WallpaperViewModel : ObservableObject
     public string? StatusDetail => _statusDetail;
     public bool IsRunning => _status is WallpaperStatus.Playing or WallpaperStatus.Paused or WallpaperStatus.Starting;
 
+    /// <summary>Files chosen but not on the desktop (stopped, or it failed): the Start button shows.</summary>
+    public bool CanStart => HasFile && !IsRunning;
+
     public virtual void SetStatus(WallpaperStatus status, string? detail)
     {
         _status = status;
         _statusDetail = detail;
         OnPropertyChanged(nameof(Status));
         OnPropertyChanged(nameof(IsRunning));
+        OnPropertyChanged(nameof(CanStart));
         OnPropertyChanged(nameof(IsRunningPlaylist));
         OnPropertyChanged(nameof(FileName));
-        OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(TileStatus));
+        RefreshStatusText();
     }
 
-    public virtual string StatusText =>
-        Describe(_status, _statusDetail, ShowsImage, HasFile) + (PlaylistLine is { } line ? "\n" + line : "");
+    protected void RefreshStatusText()
+    {
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(StatusDetails));
+    }
+
+    /// <summary>The status in plain words: "Playing  ·  beach.mp4".</summary>
+    public virtual string StatusText => _status switch
+    {
+        WallpaperStatus.Playing => $"{(ShowsImage ? "Showing" : "Playing")}  ·  {FileName}",
+        WallpaperStatus.Paused => _statusDetail is null ? $"Paused  ·  {FileName}" : $"Paused  ·  {_statusDetail}",
+        WallpaperStatus.Starting => _statusDetail ?? "Starting…",
+        WallpaperStatus.Error => _statusDetail ?? "Something went wrong",
+        _ => HasFile
+            ? "Off. Click Start to put it back on the desktop."
+            : "Nothing chosen yet. Click Choose…, or drop videos and pictures on this window.",
+    };
+
+    /// <summary>The small print under the status: where a playlist is, size, codec, decoding.</summary>
+    public virtual string? StatusDetails => _status switch
+    {
+        WallpaperStatus.Playing => Join(PlaylistLine, _statusDetail),
+        WallpaperStatus.Paused => PlaylistLine,
+        _ => null,
+    };
+
+    protected static string? Join(params string?[] parts) =>
+        parts.Where(p => !string.IsNullOrEmpty(p)).ToList() is { Count: > 0 } some ? string.Join("  ·  ", some) : null;
 
     /// <summary>The tile in the displays map, e.g. "▶  sea.mp4".</summary>
     public virtual string TileStatus => Tile(_status, this);
 
-    public static string Describe(WallpaperStatus status, string? detail, bool image, bool hasFile)
+    /// <summary>One display's line in the "same on all" status: "Playing  ·  2560×1440 · H264 · GPU decoding".</summary>
+    public static string Describe(WallpaperStatus status, string? detail, bool image)
     {
         var running = image ? "Showing" : "Playing";
         return status switch
@@ -299,9 +347,7 @@ public abstract class WallpaperViewModel : ObservableObject
             WallpaperStatus.Paused => detail is null ? "Paused" : $"Paused  ·  {detail}",
             WallpaperStatus.Starting => detail ?? "Starting…",
             WallpaperStatus.Error => detail ?? "Something went wrong",
-            _ => hasFile
-                ? "Not running. Click Apply to start."
-                : "Nothing chosen yet. Click Browse, or drop videos and pictures on this window.",
+            _ => "Off",
         };
     }
 
@@ -311,7 +357,7 @@ public abstract class WallpaperViewModel : ObservableObject
         WallpaperStatus.Paused => $"❚❚  {file.FileName}",
         WallpaperStatus.Starting => "Starting…",
         WallpaperStatus.Error => "⚠  Error",
-        _ => file.HasFile ? "Stopped" : "No wallpaper",
+        _ => file.HasFile ? "Off" : "No wallpaper",
     };
 }
 
@@ -365,10 +411,10 @@ public sealed class AllDisplaysViewModel(MonitorSettings saved, IFileDialogs dia
     {
         base.SetStatus(overall, null);
         _perDisplayText = text;
-        OnPropertyChanged(nameof(StatusText));
+        RefreshStatusText();
     }
 
-    public override string StatusText => _perDisplayText is { } text
-        ? text + (PlaylistLine is { } line ? "\n" + line : "")
-        : base.StatusText;
+    public override string? StatusDetails => _perDisplayText is { } text
+        ? (PlaylistLine is { } line ? line + "\n" + text : text)
+        : base.StatusDetails;
 }

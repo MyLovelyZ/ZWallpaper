@@ -18,6 +18,8 @@ public sealed class MainViewModel : ObservableObject
     private readonly AppSettings _settings;
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _saveTimer;
+    private readonly DispatcherTimer _showTimer;
+    private readonly Dictionary<WallpaperViewModel, bool> _toShow = []; // edited wallpaper → files were added
     private readonly Updater _updater;
     private readonly Func<Task> _restartToUpdate;
     private readonly IFileDialogs _dialogs;
@@ -31,6 +33,7 @@ public sealed class MainViewModel : ObservableObject
     private string? _message;
     private string? _updateText;
     private bool _checkingForUpdates;
+    private int _selectedTab;
 
     /// <param name="restartToUpdate">Shuts the app down so the downloaded update installs, then restarts it.</param>
     /// <param name="dialogs">File and folder pickers; null: Windows' own.</param>
@@ -54,9 +57,19 @@ public sealed class MainViewModel : ObservableObject
 
         _saveTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromMilliseconds(600) };
         _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); SaveNow(); };
+        // Picked files go on the desktop a moment later, so removing or moving several in a row
+        // restarts the wallpaper once.
+        _showTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromMilliseconds(350) };
+        _showTimer.Tick += async (_, _) =>
+        {
+            _showTimer.Stop();
+            try { await ShowEditedAsync(); }
+            catch (Exception ex) { Log.Error("Showing the picked files failed", ex); ShowError($"Couldn't show the files: {ex.Message}"); }
+        };
 
         AllDisplays = new AllDisplaysViewModel(settings.AllDisplays, _dialogs) { Layout = settings.Layout };
         AllDisplays.SettingChanged += (_, _) => { ScheduleSave(); CommandManager.InvalidateRequerySuggested(); RefreshPreviews(); };
+        AllDisplays.FilesEdited += (_, change) => ShowSoon(AllDisplays, change);
         AllDisplays.LiveSettingChanged += (_, _) => OnSharedLiveSettingChanged();
         AllDisplays.PropertyChanged += (_, e) =>
         {
@@ -106,7 +119,7 @@ public sealed class MainViewModel : ObservableObject
         _engine.MusicChanged += state => _dispatcher.BeginInvoke(() => Music.SetState(state));
 
         NextCommand = new RelayCommand(NextInPlaylist, () => Current is { IsRunningPlaylist: true });
-        ApplyCommand = new RelayCommand(ApplyAsync, () => Current?.HasFile == true);
+        StartCommand = new RelayCommand(StartAsync, () => Current is { CanStart: true });
         StopCommand = new RelayCommand(StopAsync, () => Current?.IsRunning == true || Current?.Status == WallpaperStatus.Error);
         TogglePauseCommand = new RelayCommand(TogglePause);
         StopAllCommand = new RelayCommand(StopAllAsync);
@@ -176,6 +189,9 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public string PauseText => _isPaused ? "Resume all" : "Pause all";
+
+    /// <summary>Wallpaper, Music or Settings: the window opens again on the last one.</summary>
+    public int SelectedTab { get => _selectedTab; set => SetProperty(ref _selectedTab, value); }
 
     /// <summary>A dismissible message shown at the top of the window (errors, hints).</summary>
     public string? Message { get => _message; set => SetProperty(ref _message, value); }
@@ -269,7 +285,7 @@ public sealed class MainViewModel : ObservableObject
     }
 
     public RelayCommand NextCommand { get; }
-    public RelayCommand ApplyCommand { get; }
+    public RelayCommand StartCommand { get; }
     public RelayCommand StopCommand { get; }
     public RelayCommand TogglePauseCommand { get; }
     public RelayCommand StopAllCommand { get; }
@@ -300,6 +316,7 @@ public sealed class MainViewModel : ObservableObject
             vm = new MonitorViewModel(info, details.GetValueOrDefault(info.Id), _settings.For(info.Id), _dialogs);
             vm.SettingChanged += (_, _) => { ScheduleSave(); CommandManager.InvalidateRequerySuggested(); RefreshPreviews(); };
             vm.LiveSettingChanged += (s, _) => OnLiveSettingChanged((MonitorViewModel)s!);
+            vm.FilesEdited += (s, change) => ShowSoon((MonitorViewModel)s!, change);
             vm.ShowShared(Layout == WallpaperLayout.PerDisplay ? null : AllDisplays, Layout == WallpaperLayout.Span);
             Monitors.Add(vm);
         }
@@ -468,11 +485,45 @@ public sealed class MainViewModel : ObservableObject
             _engine.NextInPlaylist(wp is MonitorViewModel m ? m.Id : WallpaperEngine.SharedId);
     }
 
-    private async Task ApplyAsync()
+    private Task StartAsync() => Current is { } wp ? ShowAsync(wp, unpause: true) : Task.CompletedTask;
+
+    /// <summary>
+    /// Its files changed. Picked or dropped files go on the desktop in a moment; removing or moving
+    /// some updates a wallpaper that's on, and with none left it comes off.
+    /// </summary>
+    private void ShowSoon(WallpaperViewModel wp, PlaylistChange change)
     {
-        if (IsPaused)
+        _toShow[wp] = _toShow.GetValueOrDefault(wp) || change.Added;
+        _showTimer.Stop();
+        _showTimer.Start();
+    }
+
+    private async Task ShowEditedAsync()
+    {
+        var edited = _toShow.ToList();
+        _toShow.Clear();
+        foreach (var (wp, added) in edited)
+        {
+            // A display's own wallpaper only shows in the "different on each" layout, the shared one only in the others.
+            if ((wp is MonitorViewModel) != (Layout == WallpaperLayout.PerDisplay))
+                continue;
+            bool on = (wp is MonitorViewModel m ? _settings.For(m.Id) : _settings.AllDisplays).Active;
+            if (!wp.HasFile)
+            {
+                if (on || wp.Status == WallpaperStatus.Error)
+                    await StopAsync(wp);
+            }
+            else if (added || on)
+                await ShowAsync(wp, unpause: added);
+        }
+    }
+
+    /// <summary>Puts the wallpaper's files on the desktop (in place of what it showed).</summary>
+    private async Task ShowAsync(WallpaperViewModel wp, bool unpause)
+    {
+        if (unpause && IsPaused)
             TogglePause();
-        if (Current is MonitorViewModel m)
+        if (wp is MonitorViewModel m)
             await StartDisplayAsync(m);
         else
             await StartSharedAsync();
@@ -483,9 +534,11 @@ public sealed class MainViewModel : ObservableObject
         if (Startable(m, m.ToSettings()) is not { } settings)
             return;
         var saved = _settings.For(m.Id);
+        CarryOn(m.Id, saved, settings);
         m.SaveTo(saved);
         saved.Active = true;
         SaveNow();
+        m.RefreshRunning();
         await _engine.SetAsync(m.Id, settings);
     }
 
@@ -493,16 +546,35 @@ public sealed class MainViewModel : ObservableObject
     {
         if (Startable(AllDisplays, AllDisplays.ToSettings()) is not { } settings)
             return;
+        CarryOn(WallpaperEngine.SharedId, _settings.AllDisplays, settings);
         AllDisplays.SaveTo(_settings.AllDisplays);
         _settings.AllDisplays.Active = true;
         SaveNow();
+        AllDisplays.RefreshRunning();
         await _engine.SetLayoutAsync(Layout, settings);
     }
 
-    private async Task StopAsync()
+    /// <summary>
+    /// Files added to (or taken out of) a running wallpaper: the playlist carries on with the file on
+    /// screen rather than starting over, if that one is still in it.
+    /// </summary>
+    private void CarryOn(string playlistId, MonitorSettings running, WallpaperSettings next)
     {
-        if (Current is not { } wp)
+        if (!running.Active || next.Playlist is not { } playlist)
             return;
+        var items = running.GetItems();
+        if (items.Count == 0 || items.SequenceEqual(playlist.Items, StringComparer.OrdinalIgnoreCase))
+            return; // same files: the engine keeps the run going by itself
+        if (running.Items is { Count: > 0 } && running.NowShowing is { } file && running.ShownSince is { } since)
+            _engine.ResumePlaylist(playlistId, file, since);
+        else if (running.Items is null && running.FilePath is { } single)
+            _engine.ResumePlaylist(playlistId, single, DateTime.UtcNow);
+    }
+
+    private Task StopAsync() => Current is { } wp ? StopAsync(wp) : Task.CompletedTask;
+
+    private async Task StopAsync(WallpaperViewModel wp)
+    {
         if (wp is MonitorViewModel m)
         {
             _settings.For(m.Id).Active = false;
@@ -587,10 +659,12 @@ public sealed class MainViewModel : ObservableObject
             : shown.Any(m => m.Status == WallpaperStatus.Starting) ? WallpaperStatus.Starting
             : shown.Any(m => m.Status == WallpaperStatus.Playing) ? WallpaperStatus.Playing
             : WallpaperStatus.Paused;
-        var text = shown.Count == 0
-            ? null
-            : string.Join("\n", shown.Select(m =>
-                $"Display {m.Number}:  {WallpaperViewModel.Describe(m.Status, m.StatusDetail, AllDisplays.ShowsImage, hasFile: true)}"));
+        // One line when every display shows the same; otherwise a line each ("Display 2:  Paused  ·  an app is fullscreen").
+        var text = shown.Count == 0 ? null
+            : shown.All(m => m.Status == shown[0].Status && m.StatusDetail == shown[0].StatusDetail && m.Status == WallpaperStatus.Playing)
+                ? shown[0].StatusDetail
+                : string.Join("\n", shown.Select(m =>
+                    $"Display {m.Number}:  {WallpaperViewModel.Describe(m.Status, m.StatusDetail, AllDisplays.ShowsImage)}"));
         AllDisplays.SetPerDisplayStatus(overall, text);
     }
 
@@ -654,7 +728,7 @@ public sealed class MainViewModel : ObservableObject
 
     /// <summary>
     /// The new fit, sound, speed and timing, for the files that are actually playing (the saved ones):
-    /// a changed file list only takes effect on Apply.
+    /// a changed file list takes over a moment later (<see cref="ShowSoon"/>).
     /// </summary>
     private static WallpaperSettings Playing(MonitorSettings saved, WallpaperSettings edited)
     {
@@ -683,7 +757,7 @@ public sealed class MainViewModel : ObservableObject
         _store.Save(_settings);
     }
 
-    /// <summary>While a wallpaper runs, the saved files are the ones playing, not ones chosen but not applied yet.</summary>
+    /// <summary>While a wallpaper runs, the saved files are the ones playing, not ones just picked and about to replace them.</summary>
     private static void SaveWallpaper(WallpaperViewModel vm, MonitorSettings saved)
     {
         var playingPath = saved.Active ? saved.FilePath : null;
