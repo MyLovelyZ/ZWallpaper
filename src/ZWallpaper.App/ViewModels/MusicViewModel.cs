@@ -112,7 +112,7 @@ public sealed class MusicViewModel : ObservableObject
             return _state.Status switch
             {
                 WallpaperStatus.Playing => song is null ? "Playing" : $"Playing  ·  {song}",
-                WallpaperStatus.Paused => (_state.Detail is { } why ? $"Paused  ·  {why}" : "Paused") + (song is null ? "" : $"\n{song}"),
+                WallpaperStatus.Paused => WallpaperViewModel.PausedText(_state.Detail) + (song is null ? "" : $"\n{song}"),
                 WallpaperStatus.Starting => "Starting…",
                 WallpaperStatus.Error => _state.Detail ?? "Something went wrong",
                 _ => HasSongs

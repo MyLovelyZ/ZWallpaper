@@ -37,6 +37,8 @@ public sealed class SettingsStore
                 settings.AllDisplays ??= new();
                 settings.Music ??= new();
                 settings.Music.Items ??= [];
+                settings.SleepApps ??= [];
+                settings.SleepApps.RemoveAll(a => a is null || string.IsNullOrWhiteSpace(a.Program));
                 foreach (var key in settings.Monitors.Where(kv => kv.Value is null).Select(kv => kv.Key).ToList())
                     settings.Monitors.Remove(key);
                 return settings;

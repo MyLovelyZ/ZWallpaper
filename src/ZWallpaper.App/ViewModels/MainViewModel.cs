@@ -117,6 +117,7 @@ public sealed class MainViewModel : ObservableObject
 
         Music = new MusicViewModel(engine, settings.Music, _dialogs, ScheduleSave);
         _engine.MusicChanged += state => _dispatcher.BeginInvoke(() => Music.SetState(state));
+        SleepApps = new SleepAppsViewModel(settings.SleepApps, _dialogs, SaveNow);
 
         NextCommand = new RelayCommand(NextInPlaylist, () => Current is { IsRunningPlaylist: true });
         StartCommand = new RelayCommand(StartAsync, () => Current is { CanStart: true });
@@ -139,6 +140,9 @@ public sealed class MainViewModel : ObservableObject
 
     /// <summary>Background music.</summary>
     public MusicViewModel Music { get; }
+
+    /// <summary>Apps ZWallpaper sleeps for while they're open (Settings tab).</summary>
+    public SleepAppsViewModel SleepApps { get; }
 
     public MonitorViewModel? SelectedMonitor
     {

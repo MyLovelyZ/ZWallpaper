@@ -48,6 +48,7 @@ public sealed class WallpaperEngine : IAsyncDisposable
     private volatile bool _displayOff;
     private volatile bool _onBattery;
     private volatile bool _energySaver;
+    private volatile string? _sleepingFor;
     private volatile bool _disposed;
 
     public WallpaperEngine() : this(new DesktopWallpaperHost(), watch: true) { }
@@ -94,6 +95,15 @@ public sealed class WallpaperEngine : IAsyncDisposable
 
     /// <summary>Windows' Energy Saver (Battery Saver) is on.</summary>
     public bool EnergySaver { get => _energySaver; set => _energySaver = value; }
+
+    /// <summary>
+    /// The name of an app that should have the whole PC (like "Blender") while it's open, else null. While it's
+    /// set, ZWallpaper sleeps: every video is paused and unloaded at once (its last frame stays on the desktop),
+    /// the music pauses, playlists wait, and no windows are looked at. Back to null, everything carries on.
+    /// </summary>
+    public string? SleepingFor { get => _sleepingFor; set => _sleepingFor = value; }
+
+    private string? SleepReason => _sleepingFor is { } app ? $"Sleeping while {app} is open" : null;
 
     /// <summary>
     /// How long a wallpaper must stay out of sight (fullscreen app, PC locked, screen off) before its
@@ -257,6 +267,12 @@ public sealed class WallpaperEngine : IAsyncDisposable
         var active = all.Where(w => !w.IsStatic).ToArray();
         var music = Volatile.Read(ref _music);
 
+        if (SleepReason is { } sleeping)
+        {
+            Sleep(sleeping, active, music, now);
+            return;
+        }
+
         bool locked = _sessionLocked, off = _displayOff, fs = _pauseWhenFullscreen, max = _pauseWhenMaximized;
         string? powerReason =
             _pauseOnBattery && _onBattery ? "Paused while on battery"
@@ -303,6 +319,21 @@ public sealed class WallpaperEngine : IAsyncDisposable
         AdvancePlaylists(now, locked || off, fs, max, covering);
     }
 
+    /// <summary>
+    /// Sleeping for an app (<see cref="SleepingFor"/>): every video is paused and unloaded right away, and the
+    /// music paused. Nothing else: no window scan, and playlists wait.
+    /// </summary>
+    private void Sleep(string reason, IWallpaper[] videos, IMusicPlayer? music, DateTime now)
+    {
+        foreach (var wp in videos)
+        {
+            UpdatePause(wp, reason);
+            UpdateLoaded(wp, hidden: true, canUnload: true, pausedWhenShown: true, now, unloadAfter: TimeSpan.Zero);
+        }
+        if (music is not null)
+            UpdateMusicPause(music, reason);
+    }
+
     /// <summary>The monitors a wallpaper shows on: its own, or all of them when it spans.</summary>
     private IReadOnlyList<ScreenRect> AreasOf(IWallpaper wp) =>
         wp.MonitorId == SpanId && _monitorAreas is { Length: > 0 } areas ? areas : [wp.Bounds];
@@ -331,17 +362,18 @@ public sealed class WallpaperEngine : IAsyncDisposable
     }
 
     /// <summary>
-    /// Unloads the player of a wallpaper that has been out of sight for <see cref="UnloadWhenHiddenAfter"/>,
-    /// and loads it again as soon as it can be seen.
+    /// Unloads the player of a wallpaper that has been out of sight for <see cref="UnloadWhenHiddenAfter"/>
+    /// (or <paramref name="unloadAfter"/>), and loads it again as soon as it can be seen.
     /// </summary>
-    private void UpdateLoaded(IWallpaper wp, bool hidden, bool canUnload, bool pausedWhenShown, DateTime now)
+    private void UpdateLoaded(IWallpaper wp, bool hidden, bool canUnload, bool pausedWhenShown, DateTime now,
+        TimeSpan? unloadAfter = null)
     {
         lock (wp)
         {
             if (hidden && canUnload)
             {
                 wp.HiddenSince ??= now;
-                if (wp.IsSuspended || now - wp.HiddenSince < UnloadWhenHiddenAfter)
+                if (wp.IsSuspended || now - wp.HiddenSince < (unloadAfter ?? UnloadWhenHiddenAfter))
                     return;
                 try
                 {
@@ -730,8 +762,9 @@ public sealed class WallpaperEngine : IAsyncDisposable
                         w.Failed += OnFailed;
                         w.Lost += OnLost;
                         w.Ended += OnEnded;
-                        if (_paused)
-                            UpdatePause(w, autoReason: null);
+                        // Sleeping: it opens paused, and the next check unloads it, leaving its first frame.
+                        if (_paused || SleepReason is not null)
+                            UpdatePause(w, autoReason: SleepReason);
                     });
                     _active[id] = wp;
                 }
@@ -865,7 +898,8 @@ public sealed class WallpaperEngine : IAsyncDisposable
 
             if (_monitorAreas.Length == 0) // music without wallpapers: it still needs the screens to spot fullscreen apps
                 _monitorAreas = _system.GetMonitors().Select(m => m.Bounds).ToArray();
-            string? reason = _sessionLocked ? "Paused while the PC is locked" : _displayOff ? "Paused while the screen is off" : null;
+            string? reason = SleepReason
+                ?? (_sessionLocked ? "Paused while the PC is locked" : _displayOff ? "Paused while the screen is off" : null);
             bool paused = _paused || reason is not null;
             var player = await Task.Run(() => _system.StartMusic(files, start, music, paused, beforeLoad: m =>
             {

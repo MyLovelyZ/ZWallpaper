@@ -24,6 +24,9 @@ public partial class App : Application
     private DispatcherTimer? _displayChangeTimer;
     private DispatcherTimer? _trimTimer;
     private PowerWatcher? _power;
+    private AppWatcher? _appWatcher;
+    private DispatcherTimer? _settleTimer;
+    private bool _efficient;
     private Updater? _updater;
     private DispatcherTimer? _updateTimer;
     private bool _exiting;
@@ -104,6 +107,22 @@ public partial class App : Application
             if (_window is null && !_exiting)
                 ProcessMemory.Trim();
         };
+
+        // Apps that should have the whole PC (Settings tab): sleep while one of them is open.
+        _settleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _settleTimer.Tick += (_, _) => { _settleTimer.Stop(); SettleIntoSleep(); };
+        try
+        {
+            _appWatcher = new AppWatcher();
+            _appWatcher.Diagnostics += Log.Info;
+            _appWatcher.Changed += program => Dispatcher.BeginInvoke(() => OnSleepAppChanged(program));
+            _appWatcher.Watch(_vm.SleepApps.Programs);
+            _vm.SleepApps.Changed += () => _appWatcher.Watch(_vm.SleepApps.Programs);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Can't watch for the apps to sleep for", ex);
+        }
 
         _tray = new TrayIcon(open: ShowMainWindow, menu: BuildTrayMenu);
         _updater.UpdateReady += version => Dispatcher.BeginInvoke(() =>
@@ -187,6 +206,51 @@ public partial class App : Application
         engine.EnergySaver = power.EnergySaver;
     }
 
+    /// <summary>One of the apps to sleep for opened (<paramref name="program"/>), or the last one closed (null).</summary>
+    private void OnSleepAppChanged(string? program)
+    {
+        if (_engine is not { } engine || _vm is null || _exiting)
+            return;
+        var name = program is null ? null : _vm.SleepApps.NameOf(program);
+        if (name == engine.SleepingFor)
+            return;
+        if (name is null)
+        {
+            Log.Info($"{engine.SleepingFor} was closed: waking up");
+            SetEfficiencyMode(false); // full speed again before the videos load
+        }
+        else
+        {
+            Log.Info($"{name} is open: sleeping");
+        }
+        engine.SleepingFor = name;
+        _vm.SleepApps.SetSleeping(name);
+        _settleTimer?.Stop();
+        if (name is not null)
+            _settleTimer?.Start(); // once the videos are unloaded
+    }
+
+    /// <summary>
+    /// Asleep, and the videos are unloaded by now: give the memory back and switch to Efficiency mode. Not while
+    /// the window is open: a window at the lowest priority would hardly respond while the app works the PC hard.
+    /// </summary>
+    private void SettleIntoSleep()
+    {
+        if (_engine?.SleepingFor is null || _window is not null || _exiting)
+            return;
+        SetEfficiencyMode(true);
+        ProcessMemory.Trim();
+    }
+
+    private void SetEfficiencyMode(bool on)
+    {
+        if (_efficient == on)
+            return;
+        _efficient = on;
+        bool done = EfficiencyMode.Set(on);
+        Log.Info((on ? "Efficiency mode on" : "Efficiency mode off") + (done ? "" : " (Windows refused part of it)"));
+    }
+
     /// <summary>Stops everything cleanly, lets Velopack install the downloaded version, and starts it again.</summary>
     private async Task RestartToUpdateAsync()
     {
@@ -220,9 +284,13 @@ public partial class App : Application
             {
                 _window = null;
                 _vm.PreviewsShown = false; // let the thumbnails go before the trim
-                ScheduleTrim(TimeSpan.FromSeconds(3));
+                if (_engine?.SleepingFor is not null)
+                    _settleTimer?.Start(); // trims too
+                else
+                    ScheduleTrim(TimeSpan.FromSeconds(3));
             };
             _vm.PreviewsShown = true;
+            SetEfficiencyMode(false); // the window answers at full speed
         }
         _window.Show();
         if (_window.WindowState == WindowState.Minimized)
@@ -268,6 +336,9 @@ public partial class App : Application
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         _power?.Dispose();
+        _appWatcher?.Dispose();
+        _settleTimer?.Stop();
+        SetEfficiencyMode(false); // shut down quickly
         _trimTimer?.Stop();
         _updateTimer?.Stop();
         if (installUpdate)

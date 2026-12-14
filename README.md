@@ -26,6 +26,9 @@ Windows 11 or 10, 64-bit. Uninstall from Windows Settings > Apps.
 - Pauses by itself while a game or app is fullscreen or maximized on that display, while the PC is locked,
   while the screen is off, and (optional, on by default) on battery or with Energy Saver on. Hidden for over a minute (game, lock, screen off), the video is unloaded
   to free its memory and picks up where it left off when you can see it again
+- Sleeps while the apps you choose are open (Blender, a game, a video editor…): the videos give back their
+  memory and graphics memory and leave a still picture on the desktop, the music pauses, and ZWallpaper
+  drops to Windows' Efficiency mode until you close the app
 - A map of your displays with their names ("Lenovo L27q-30"), resolution and refresh rate (and the fastest
   one they can do), each showing a preview of its wallpaper the way it sits on the screen
 - Renders on the graphics card that drives each display (saves battery on laptops with two GPUs)
@@ -53,6 +56,8 @@ right away; there is no Apply button.
 5. On **Music**, choose songs or a folder (or drop them on the window): they start playing.
    **Next song** skips ahead; volume and shuffle apply live. Use it with a picture or a muted video.
 6. **Settings** has Start with Windows, when to pause to save power, updates, and the log folder.
+   Under **Sleep while these apps are open**, add the apps that need all of your PC's power: **Add an open
+   app** lists the ones open now, **Browse for an app…** takes a program file or a shortcut to one.
 
 Closing the window keeps wallpapers running in the tray; right-click the tray icon to pause, stop or exit.
 Settings live in `%AppData%\ZWallpaper\settings.json`, logs in `%AppData%\ZWallpaper\logs\`

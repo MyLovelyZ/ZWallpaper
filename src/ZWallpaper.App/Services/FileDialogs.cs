@@ -12,6 +12,9 @@ public interface IFileDialogs
 
     /// <returns>The chosen folder, or null if cancelled.</returns>
     string? PickFolder(string title, string? folder);
+
+    /// <returns>The chosen program (.exe, or what a shortcut points to), or null if cancelled.</returns>
+    string? PickProgram(string title);
 }
 
 /// <summary>Windows' own file and folder dialogs, starting in the folder used last.</summary>
@@ -43,6 +46,19 @@ public sealed class FileDialogs(AppSettings settings) : IFileDialogs
             return null;
         settings.LastFolder = Path.GetDirectoryName(dialog.FolderName) ?? dialog.FolderName;
         return dialog.FolderName;
+    }
+
+    /// <summary>Starts in Program Files, and leaves the folder remembered for videos and songs alone.</summary>
+    public string? PickProgram(string title)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = title,
+            Filter = "Programs and shortcuts (*.exe, *.lnk)|*.exe;*.lnk",
+            DereferenceLinks = true, // a shortcut gives the program it opens
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        };
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 
     private static string? Existing(string? folder) => folder is not null && Directory.Exists(folder) ? folder : null;

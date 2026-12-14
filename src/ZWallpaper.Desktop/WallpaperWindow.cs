@@ -20,7 +20,8 @@ public sealed class WallpaperWindow : IDisposable
     private static readonly Dictionary<IntPtr, WallpaperWindow> s_windows = new();
     private static bool s_registered;
 
-    // A still image to draw (images). Videos leave this null: mpv draws in a child window.
+    // A still image to draw: an image wallpaper, or a video's last frame while its player is unloaded.
+    // Otherwise null: mpv draws in a child window.
     private GdiBitmap? _picture;
 
     public IntPtr Handle { get; private set; }
@@ -43,6 +44,16 @@ public sealed class WallpaperWindow : IDisposable
         _picture = picture;
         old?.Dispose();
         InvalidateRect(Handle, IntPtr.Zero, false);
+    }
+
+    /// <summary>Frees the picture: the window is plain black again, or covered by a renderer. Call on the window's thread.</summary>
+    public void ClearPicture()
+    {
+        var old = _picture;
+        _picture = null;
+        old?.Dispose();
+        if (old is not null && Handle != IntPtr.Zero)
+            InvalidateRect(Handle, IntPtr.Zero, true);
     }
 
     /// <summary>WM_PAINT: copies the picture to the screen.</summary>

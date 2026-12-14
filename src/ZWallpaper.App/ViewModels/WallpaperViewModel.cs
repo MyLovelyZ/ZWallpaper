@@ -315,7 +315,7 @@ public abstract class WallpaperViewModel : ObservableObject
     public virtual string StatusText => _status switch
     {
         WallpaperStatus.Playing => $"{(ShowsImage ? "Showing" : "Playing")}  ·  {FileName}",
-        WallpaperStatus.Paused => _statusDetail is null ? $"Paused  ·  {FileName}" : $"Paused  ·  {_statusDetail}",
+        WallpaperStatus.Paused => _statusDetail is null ? $"Paused  ·  {FileName}" : PausedText(_statusDetail),
         WallpaperStatus.Starting => _statusDetail ?? "Starting…",
         WallpaperStatus.Error => _statusDetail ?? "Something went wrong",
         _ => HasFile
@@ -344,12 +344,19 @@ public abstract class WallpaperViewModel : ObservableObject
         return status switch
         {
             WallpaperStatus.Playing => detail is null ? running : $"{running}  ·  {detail}",
-            WallpaperStatus.Paused => detail is null ? "Paused" : $"Paused  ·  {detail}",
+            WallpaperStatus.Paused => PausedText(detail),
             WallpaperStatus.Starting => detail ?? "Starting…",
             WallpaperStatus.Error => detail ?? "Something went wrong",
             _ => "Off",
         };
     }
+
+    /// <summary>"Paused  ·  Game is fullscreen on this display", but a reason that says it all by itself
+    /// ("Paused while on battery", "Sleeping while Blender is open") alone.</summary>
+    public static string PausedText(string? why) =>
+        why is null ? "Paused"
+        : why.StartsWith("Paused", StringComparison.Ordinal) || why.StartsWith("Sleeping", StringComparison.Ordinal) ? why
+        : $"Paused  ·  {why}";
 
     protected static string Tile(WallpaperStatus status, WallpaperViewModel file) => status switch
     {

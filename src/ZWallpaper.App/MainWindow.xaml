@@ -157,6 +157,21 @@
             <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
         </Style>
 
+        <!-- "Add an open app": a menu of the apps with a window open (filled when it opens, see OnAddOpenAppClick).
+             The icon is a new Image for each row (x:Shared), or only the last row would get one. -->
+        <Image x:Key="MenuAppIcon" x:Shared="False" Source="{Binding Icon}" Width="16" Height="16"
+               RenderOptions.BitmapScalingMode="HighQuality" />
+        <ContextMenu x:Key="OpenAppsMenu" ItemsSource="{Binding OpenApps}" MaxHeight="440">
+            <ContextMenu.ItemContainerStyle>
+                <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                    <Setter Property="Header" Value="{Binding Name}" />
+                    <Setter Property="Icon" Value="{StaticResource MenuAppIcon}" />
+                    <Setter Property="Command" Value="{Binding DataContext.AddCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                    <Setter Property="CommandParameter" Value="{Binding}" />
+                </Style>
+            </ContextMenu.ItemContainerStyle>
+        </ContextMenu>
+
         <!-- A tab's header: its icon (the Tag) and its name. -->
         <DataTemplate x:Key="TabHeader">
             <StackPanel Orientation="Horizontal" Margin="4,2">
@@ -456,6 +471,64 @@
                                           ToolTip="While the laptop is unplugged." />
                                 <CheckBox Content="While Energy Saver is on" IsChecked="{Binding PauseInEnergySaver}" Margin="0,6,0,0"
                                           ToolTip="While Windows' Energy Saver (Battery Saver) is on." />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}" Margin="0,12,0,0" DataContext="{Binding SleepApps}">
+                            <StackPanel>
+                                <TextBlock Text="Sleep while these apps are open" Style="{StaticResource SectionTitle}" />
+                                <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                           Text="For heavy work like 3D rendering, video editing or games. While one of these apps is open, ZWallpaper gives back the memory and graphics memory its videos use, leaves a still picture on the desktop, pauses the music and uses as little of your PC as it can. Everything comes back when you close the app." />
+                                <Border Style="{StaticResource StatusBar}" Visibility="{Binding SleepingText, Converter={StaticResource NullToCollapsed}}">
+                                    <DockPanel>
+                                        <Ellipse Width="10" Height="10" Margin="0,0,12,0" VerticalAlignment="Center"
+                                                 Fill="{DynamicResource SystemFillColorCautionBrush}" />
+                                        <TextBlock Text="{Binding SleepingText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                </Border>
+                                <Grid Margin="0,12,0,0">
+                                    <ListBox ItemsSource="{Binding Apps}" MinHeight="52" MaxHeight="190" BorderThickness="1" Padding="2"
+                                             BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                             Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                        <ListBox.ItemContainerStyle>
+                                            <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                                                <Setter Property="Padding" Value="10,2,4,2" />
+                                                <Setter Property="MinHeight" Value="34" />
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            </Style>
+                                        </ListBox.ItemContainerStyle>
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate DataType="{x:Type vm:SleepAppEntry}">
+                                                <DockPanel ToolTip="{Binding Path}" Background="Transparent">
+                                                    <Button DockPanel.Dock="Right" Style="{StaticResource RowButton}" Content="&#xE711;"
+                                                            ToolTip="Take it out of the list" VerticalAlignment="Center"
+                                                            Command="{Binding DataContext.RemoveCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                                            CommandParameter="{Binding}" />
+                                                    <Image Source="{Binding Icon}" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"
+                                                           RenderOptions.BitmapScalingMode="HighQuality" />
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Program}" Style="{StaticResource SecondaryText}"
+                                                               MaxWidth="240" Margin="16,0,8,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <TextBlock Text="No apps yet. Add the ones that need all of your PC's power, like Blender."
+                                               Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="14,0" IsHitTestVisible="False"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisible}}" />
+                                </Grid>
+                                <WrapPanel Margin="0,8,0,0">
+                                    <Button Click="OnAddOpenAppClick" ToolTip="Pick one of the apps that are open now">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="Add an open app" />
+                                            <TextBlock Text="&#xE70D;" FontFamily="{StaticResource Icons}" FontSize="10" Margin="8,1,0,0" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Content="Browse for an app…" Command="{Binding BrowseCommand}" Margin="8,0,0,0"
+                                            ToolTip="Choose the app's program file (usually in Program Files), or a shortcut to it" />
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
 

@@ -9,7 +9,8 @@ namespace ZWallpaper.Players;
 /// <summary>
 /// A looping video on one monitor (or across all of them): a <see cref="WallpaperWindow"/> plus an <see cref="MpvPlayer"/>.
 /// While nobody can see it for a long time, the player can be unloaded (<see cref="Suspend"/>) to give
-/// its memory back, and loaded again later at the same spot (<see cref="Resume"/>); the window stays.
+/// its memory back, and loaded again later at the same spot (<see cref="Resume"/>); the window stays, showing
+/// the last frame.
 /// </summary>
 internal sealed class VideoWallpaper : IWallpaper
 {
@@ -19,6 +20,7 @@ internal sealed class VideoWallpaper : IWallpaper
     private readonly Action<string>? _log;
     private MpvPlayer? _player;
     private double? _resumeAt;
+    private int _stillFrames; // still frames shown so far (see ShowStillFrame)
     private int _disposed;
     private int _lost;
 
@@ -36,7 +38,7 @@ internal sealed class VideoWallpaper : IWallpaper
     public DateTime? HiddenSince { get; set; }
     public DateTime? ReloadFailedAt { get; set; }
 
-    /// <summary>The player is unloaded to save memory; the window shows black until <see cref="Resume"/>.</summary>
+    /// <summary>The player is unloaded to save memory; the window shows its last frame, still, until <see cref="Resume"/>.</summary>
     public bool IsSuspended => _player is null;
 
     public event Action<IWallpaper>? Started;
@@ -110,7 +112,7 @@ internal sealed class VideoWallpaper : IWallpaper
         if (paused)
             options["pause"] = "yes"; // shows the first frame, then holds it
         var player = new MpvPlayer(_window.Handle, options, _log);
-        player.PlaybackStarted += info => { Info = info; Started?.Invoke(this); };
+        player.PlaybackStarted += info => { Info = info; DropStillFrameSoon(); Started?.Invoke(this); };
         player.PlaybackFailed += error => Failed?.Invoke(this, error);
         player.EndReached += () => { if (!Settings.Loop) Ended?.Invoke(this); };
         return player;
@@ -118,7 +120,8 @@ internal sealed class VideoWallpaper : IWallpaper
 
     /// <summary>
     /// Unloads the player: its decoder, GPU textures and buffers (hundreds of MB for a 4K video) are freed.
-    /// Remembers the position so <see cref="Resume"/> continues from there.
+    /// The frame on screen stays as a still picture, and the position is remembered so <see cref="Resume"/>
+    /// continues from there.
     /// Call under lock(this), and not on the desktop thread (mpv's teardown needs it pumping).
     /// </summary>
     public void Suspend()
@@ -126,8 +129,54 @@ internal sealed class VideoWallpaper : IWallpaper
         if (_player is not { } player || Volatile.Read(ref _disposed) == 1)
             return;
         _resumeAt = double.TryParse(player.GetProperty("time-pos"), NumberStyles.Float, CultureInfo.InvariantCulture, out var t) ? t : null;
+        ShowStillFrame(player);
         _player = null;
         player.Dispose();
+    }
+
+    /// <summary>
+    /// Puts the frame mpv shows now into our own window as a picture (a screen-sized bitmap, ~15 MB at
+    /// 2560×1440), so the desktop doesn't go black while the player is unloaded. Best effort: without it, it does.
+    /// </summary>
+    private void ShowStillFrame(MpvPlayer player)
+    {
+        var file = Path.Combine(Path.GetTempPath(), "ZWallpaper", "frames", $"{Guid.NewGuid():N}.jpg");
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            player.Command("screenshot-to-file", file, "video"); // the video's own pixels: no subtitles or messages
+            var fit = Settings.Fit == FitMode.Tile ? FitMode.Fill : Settings.Fit; // the way mpv shows it, see PropertiesFor
+            var bitmap = ImageRenderer.RenderAsync(file, Bounds.Width, Bounds.Height, fit).GetAwaiter().GetResult().Bitmap;
+            Interlocked.Increment(ref _stillFrames);
+            try { _ = _thread.InvokeAsync(() => _window.SetPicture(bitmap)); } // the window owns it from there
+            catch { bitmap.Dispose(); throw; }
+        }
+        catch (Exception ex)
+        {
+            _log?.Invoke($"No still frame for {MonitorId}: {ex.Message}");
+        }
+        finally
+        {
+            try { File.Delete(file); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>Playing again: once the video surely covers our window, free the still frame under it.</summary>
+    private void DropStillFrameSoon()
+    {
+        int shown = Volatile.Read(ref _stillFrames);
+        if (shown == 0)
+            return;
+        _ = Task.Delay(TimeSpan.FromSeconds(2)).ContinueWith(_ =>
+        {
+            // Unloaded again meanwhile: a newer still frame is up, keep it.
+            if (shown != Volatile.Read(ref _stillFrames) || _player is null || Volatile.Read(ref _disposed) == 1)
+                return;
+            try { _ = _thread.InvokeAsync(_window.ClearPicture); }
+            catch (ObjectDisposedException) { }
+        }, TaskScheduler.Default);
     }
 
     /// <summary>Loads the player again after <see cref="Suspend"/>, at the remembered position.

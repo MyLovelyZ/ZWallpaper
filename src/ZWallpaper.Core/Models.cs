@@ -245,6 +245,19 @@ public sealed class MusicChoice
         Items.Count == 0 ? null : new MusicSettings(Items.ToList(), Shuffle, Math.Clamp(Volume, 0, 100));
 }
 
+/// <summary>An app ZWallpaper sleeps for while it's open (see <c>WallpaperEngine.SleepingFor</c>).</summary>
+public sealed class SleepApp
+{
+    /// <summary>The program file name, like "blender.exe": any running copy of it counts, wherever it's installed.</summary>
+    public string Program { get; set; } = "";
+
+    /// <summary>The name people know it by, like "Blender".</summary>
+    public string Name { get; set; } = "";
+
+    /// <summary>Where it was found, for its icon.</summary>
+    public string? Path { get; set; }
+}
+
 public sealed class AppSettings
 {
     /// <summary>Keyed by <c>MonitorInfo.Id</c> (stable per physical monitor). Used in the <see cref="WallpaperLayout.PerDisplay"/> layout.</summary>
@@ -272,6 +285,9 @@ public sealed class AppSettings
 
     /// <summary>Pause all wallpapers while Windows' Energy Saver (Battery Saver) is on.</summary>
     public bool PauseInEnergySaver { get; set; } = true;
+
+    /// <summary>Apps that should have the whole PC: while one of them is open, ZWallpaper sleeps.</summary>
+    public List<SleepApp> SleepApps { get; set; } = [];
 
     /// <summary>Look for a new version on GitHub at startup and twice a day.</summary>
     public bool CheckForUpdates { get; set; } = true;

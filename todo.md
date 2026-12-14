@@ -40,10 +40,13 @@ The bigger plan is in [docs/ROADMAP.md](docs/ROADMAP.md). How to build a release
    video ends; shuffle, Next, and they resume where they were after a restart.
 6. [ ] "High quality" video option for strong GPUs (mpv's default scalers instead of `profile=fast`).
 7. [x] Friendly monitor names ("Lenovo Legion 27Q-10" under the display number), the refresh rate and the fastest one the display can do, and a preview of each display's wallpaper in the displays map.
+8. [x] **Sleep while chosen apps are open** (Blender, games…): every video unloaded at once with its last
+   frame left on the desktop, music paused, no window checks, Efficiency mode. Found by program file name:
+   a process list every 2 s while none is open, then a wait on the process itself (no polling) until it exits.
 
 ## Ideas for later
 - [ ] Web and shader wallpapers (WebView2)
 - [ ] Wallpapers that react to the mouse
 - [ ] Audio-reactive visuals (react to music playing on the PC)
 - [ ] Hotkeys (pause, next wallpaper)
-- [ ] Per-app pause rules ("always pause while Photoshop is open")
+- [x] Per-app pause rules: done as "Sleep while these apps are open" (see 8 above)

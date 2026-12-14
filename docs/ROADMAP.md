@@ -128,4 +128,7 @@ Recommended order: 0 → 1 → 3 → 4 → 2 → 5 → 6 → 7.
 
 ### Phase 8: Extras
 - WebView2 web/shader wallpapers, mouse-interactive wallpapers (low-level mouse hook forwarding)
-- Audio-reactive visuals (WASAPI loopback), hotkeys, per-app pause rules
+- Audio-reactive visuals (WASAPI loopback), hotkeys
+- [x] Per-app rules: "Sleep while these apps are open". Toolhelp process list every 2 s, then a wait on the
+      process handles; videos unloaded at once (last frame kept as a GDI picture), music paused, no window
+      scans, Efficiency mode (EcoQoS + idle priority) once settled and while the window is closed
